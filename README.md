@@ -13,7 +13,7 @@
   <a href="https://github.com/blakee-marcus/PlayPane/stargazers">Star the project</a> ·
   <a href="https://github.com/blakee-marcus/PlayPane/subscription">Watch updates</a> ·
   <a href="#build-from-source">Build locally now</a> ·
-  <a href="https://github.com/blakee-marcus/PlayPane/issues">Open an issue</a>
+  <a href="https://github.com/blakee-marcus/PlayPane/issues">Report a capture-card result</a>
 </p>
 
 <p align="center">
@@ -24,6 +24,18 @@
 </p>
 
 > **Pre-alpha:** real PS5 video, audio, and native fullscreen have been exercised on a Mac. There is no published release or download yet: [build locally now](#build-from-source), then [star the project](https://github.com/blakee-marcus/PlayPane/stargazers) or [watch updates](https://github.com/blakee-marcus/PlayPane/subscription) for the first signed release. Expect hardware-specific gaps and unfinished recovery paths.
+
+## Build locally now
+
+```bash
+git clone https://github.com/blakee-marcus/PlayPane.git
+cd PlayPane
+bash scripts/test.sh
+bash scripts/build-app.sh .build/local/PlayPane.app
+open .build/local/PlayPane.app
+```
+
+The full requirements and caveats are in the [Hardware and setup](#hardware-and-setup) section below.
 
 ## What it is
 
