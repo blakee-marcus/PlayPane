@@ -37,10 +37,20 @@ final class GameAudioCoordinator: ObservableObject {
     private var discoveryRequest = 0
     private var permissionRequest = 0
     private var permissionPending = false
+    private var preferredInputID: String?
+    private var preferredInputSignature: (name: String, modelID: String)?
+    private var automaticRecoveryRequested = false
+    private var recoveryVideoID: String?
+    private var automaticRecoveryAttempts = 0
+    private let maximumAutomaticRecoveryAttempts = 3
+    private let automaticRetryDelay: Duration
+    private var retryTask: Task<Void, Never>?
 
-    init(backend: any GameAudioCapturing, permissions: any GameAudioPermissions) {
+    init(backend: any GameAudioCapturing, permissions: any GameAudioPermissions,
+         automaticRetryDelay: Duration = .seconds(1)) {
         self.backend = backend
         self.permissions = permissions
+        self.automaticRetryDelay = automaticRetryDelay
         backend.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.receive(event) }
         }
@@ -73,13 +83,31 @@ final class GameAudioCoordinator: ObservableObject {
         case .connecting: "Waiting for capture-card audio samples…"
         case .playing: "Monitoring game audio"
         case .muted: "Game audio is muted"
-        case .disconnected: "USB audio disconnected. Scan again and reconnect audio."
+        case .disconnected: automaticRecoveryRequested
+            ? "USB audio disconnected. Waiting for the selected source to return…"
+            : "USB audio disconnected. Scan again and reconnect audio."
         case .failed(let reason): reason
         }
     }
 
     func followVideo(_ id: String?) {
         guard model.videoID != id || discoveryRequest == 0 else { return }
+        let preservesInterruptedSource: Bool
+        if automaticRecoveryRequested, let recoveryVideoID {
+            preservesInterruptedSource = (id == nil && model.videoID == recoveryVideoID)
+                || (model.videoID == nil && id == recoveryVideoID)
+        } else {
+            preservesInterruptedSource = false
+        }
+        if !preservesInterruptedSource {
+            preferredInputID = nil
+            preferredInputSignature = nil
+            automaticRecoveryRequested = false
+            recoveryVideoID = nil
+            automaticRecoveryAttempts = 0
+        }
+        retryTask?.cancel()
+        retryTask = nil
         permissionRequest += 1
         model.followVideo(id)
         sampleDescription = ""
@@ -93,8 +121,19 @@ final class GameAudioCoordinator: ObservableObject {
     }
 
     func selectInput(_ id: String) {
+        let wasSelected = model.selectedInputID == id
         let oldGeneration = model.generation
         model.select(id, from: inputs)
+        if model.selectedInputID == id, let input = inputs.first(where: { $0.id == id }) {
+            remember(input)
+            if !wasSelected {
+                automaticRecoveryRequested = false
+                recoveryVideoID = nil
+                automaticRecoveryAttempts = 0
+                retryTask?.cancel()
+                retryTask = nil
+            }
+        }
         if model.generation != oldGeneration {
             permissionRequest += 1
             sampleDescription = ""
@@ -102,7 +141,9 @@ final class GameAudioCoordinator: ObservableObject {
         }
     }
 
-    func start() {
+    func start() { start(recovering: false) }
+
+    private func start(recovering: Bool) {
         guard !permissionPending, model.videoID != nil, let inputID = model.selectedInputID,
               inputs.contains(where: { $0.id == inputID && $0.isUSB }) else { return }
         switch permissions.status {
@@ -116,6 +157,15 @@ final class GameAudioCoordinator: ObservableObject {
         case .authorized:
             if model.state == .permissionDenied || model.state == .permissionRequired { model.invalidate(to: .ready) }
             guard let generation = model.begin() else { return }
+            retryTask?.cancel()
+            retryTask = nil
+            if recovering {
+                automaticRecoveryAttempts += 1
+            } else {
+                automaticRecoveryRequested = true
+                recoveryVideoID = model.videoID
+                automaticRecoveryAttempts = 0
+            }
             sampleDescription = ""
             backend.start(inputID: inputID, generation: generation, muted: model.isMuted)
         }
@@ -144,6 +194,11 @@ final class GameAudioCoordinator: ObservableObject {
     }
 
     func stop() {
+        automaticRecoveryRequested = false
+        recoveryVideoID = nil
+        automaticRecoveryAttempts = 0
+        retryTask?.cancel()
+        retryTask = nil
         permissionRequest += 1
         model.invalidate(to: model.selectedInputID == nil ? .unavailable : .ready)
         sampleDescription = ""
@@ -169,20 +224,80 @@ final class GameAudioCoordinator: ObservableObject {
                 sampleDescription = ""
                 backend.stop()
             }
-            if model.selectedInputID == nil, let videoID = model.videoID,
-               let match = AudioEndpointMatcher.match(videoID: videoID, inputs: inputs) {
-                model.select(match, from: inputs)
+            if model.selectedInputID == nil {
+                if let preferred = preferredInput(in: inputs) {
+                    // Explicit source choice outranks automatic matching. Retain
+                    // it across audio-only USB loss and device re-enumeration.
+                    model.select(preferred.id, from: inputs)
+                    remember(preferred)
+                } else if preferredInputID == nil, preferredInputSignature == nil,
+                          let videoID = model.videoID,
+                          let match = AudioEndpointMatcher.match(videoID: videoID, inputs: inputs) {
+                    model.select(match, from: inputs)
+                    if let input = inputs.first(where: { $0.id == match }) { remember(input) }
+                }
+            }
+            if automaticRecoveryRequested && canAttemptAutomaticRecovery {
+                if automaticRecoveryAttempts < maximumAutomaticRecoveryAttempts {
+                    start(recovering: true)
+                } else {
+                    model.invalidate(to: .failed("Automatic audio recovery stopped after 3 attempts. Check the capture card or USB hub, then start game audio again."))
+                }
             }
         case .samples(let generation, let description):
             guard generation == model.generation, model.selectedInputID != nil else { return }
             if model.state != .playing && model.state != .muted { model.receivedSamples(generation: generation) }
+            automaticRecoveryAttempts = 0
+            retryTask?.cancel()
+            retryTask = nil
             if sampleDescription != description { sampleDescription = description }
         case .failed(let generation, let message):
             guard generation == model.generation else { return }
-            model.invalidate(to: .failed(message))
+            if automaticRecoveryRequested && automaticRecoveryAttempts >= maximumAutomaticRecoveryAttempts {
+                model.invalidate(to: .failed("Automatic audio recovery stopped after 3 attempts. Check the capture card or USB hub, then start game audio again."))
+            } else {
+                model.invalidate(to: .failed(message))
+            }
             sampleDescription = ""
             backend.stop()
+            if automaticRecoveryRequested && automaticRecoveryAttempts < maximumAutomaticRecoveryAttempts {
+                scheduleAutomaticRetry()
+            }
         case .hardwareChanged: refresh()
         }
+    }
+
+    private var canAttemptAutomaticRecovery: Bool {
+        switch model.state {
+        case .ready, .failed: true
+        default: false
+        }
+    }
+
+    private func scheduleAutomaticRetry() {
+        retryTask?.cancel()
+        let delay = automaticRetryDelay
+        retryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.automaticRecoveryRequested else { return }
+            self.retryTask = nil
+            self.refresh()
+        }
+    }
+
+    private func remember(_ input: AudioInputInfo) {
+        preferredInputID = input.id
+        preferredInputSignature = (input.name, input.modelID)
+    }
+
+    private func preferredInput(in available: [AudioInputInfo]) -> AudioInputInfo? {
+        if let preferredInputID, let exact = available.first(where: { $0.id == preferredInputID && $0.isUSB }) {
+            return exact
+        }
+        guard let signature = preferredInputSignature, let videoID = model.videoID,
+              let matchedID = AudioEndpointMatcher.match(videoID: videoID, inputs: available),
+              let matched = available.first(where: { $0.id == matchedID }),
+              matched.name == signature.name, matched.modelID == signature.modelID else { return nil }
+        return matched
     }
 }
