@@ -71,6 +71,7 @@ struct CaptureStageView: View {
                 Text("For blocked gameplay capture, check PS5 Settings → System → HDMI → Enable HDCP. Protected media may not be capturable.")
                 Text("Frames indicate device output, not verified HDMI signal. Some cards produce black, blue, or no-signal images when HDMI is absent.").foregroundStyle(.secondary)
                 if !coordinator.frameDescription.isEmpty { Text(coordinator.frameDescription).font(.body.monospaced()) }
+                Text(coordinator.diagnostics).font(.caption.monospaced()).textSelection(.enabled)
                 Text("For capture-card audio, use Audio → Start Game Audio. Microphone access is requested separately.").foregroundStyle(.secondary)
                 Button("Done") { presentation.showConnectionHelp = false }.keyboardShortcut(.defaultAction)
             }.padding(24).frame(width: 460)
@@ -108,7 +109,7 @@ struct CaptureStageView: View {
         case .connecting: "Waiting for the selected device to deliver video frames."
         case .playing: ""
         case .noSignal: "Check HDMI, console power, and USB connections. The device has not delivered a recent frame."
-        case .disconnected: "Reconnect the USB capture device, scan again, and choose Reconnect."
+        case .disconnected: "Reconnect the same USB capture device to resume automatically. If its identity changes after moving ports, select it from the Device menu."
         case .failed(let reason): reason
         }
     }

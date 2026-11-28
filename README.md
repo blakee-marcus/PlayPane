@@ -4,7 +4,9 @@
 
 PlayPane is an open-source, native macOS app intended to turn a MacBook into a display for a game console using a USB HDMI capture card. Built with SwiftUI and AVFoundation, it aims to provide a focused, lightweight alternative to opening OBS just to play.
 
-> **Status: pre-alpha / real PS5 playback exercised.** The native app displays live PS5 video and supports native fullscreen with hidden gameplay controls. The local tester confirmed audible game audio synchronized through fullscreen transitions. This is qualitative hardware evidence, not a measured latency or stability certification. Extended stability, physical recovery, and broader compatibility remain unverified. There is no published release/download.
+> **Status: pre-alpha / real PS5 playback exercised.** The native app displays live PS5 video and supports native fullscreen with hidden gameplay controls. The local tester confirmed audible game audio synchronized through fullscreen transitions. This is qualitative hardware evidence, not a measured latency or stability certification. Extended stability, broader recovery conditions, and compatibility remain unverified. There is no published release/download.
+
+**Latest local hardening:** same-port video auto-reconnect is now user-confirmed, and the app reports actual cadence/jitter/drop diagnostics. The observed card advertises 1080p60 but the tested candidate still delivers **25 FPS**, so stable 60 FPS and reduced end-to-end latency are **not established**. A current optimized, ad-hoc-signed local candidate is available at `.build/icon-candidate/PlayPane.app`; public signing/notarization remains a release gate. See [hardening evidence](docs/PERFORMANCE_HARDENING.md) and [local release instructions](docs/RELEASE.md).
 
 ## The idea
 
@@ -50,9 +52,9 @@ The repository includes `PlayPane.xcodeproj` with a shared `PlayPane` scheme and
 # Controlled-input state assertions plus a warnings-as-errors app build
 bash scripts/test.sh
 
-# Build an ad-hoc-signed local development app with camera/microphone purpose metadata
-bash scripts/build-app.sh
-open .build/PlayPane.app
+# Build an optimized ad-hoc-signed local candidate without replacing an existing bundle
+bash scripts/build-app.sh .build/my-next-candidate/PlayPane.app
+open .build/my-next-candidate/PlayPane.app
 ```
 
 The Command Line Tools route was exercised. Full Xcode is not installed on the development Mac, so an Xcode build remains unverified. With Xcode installed, open `PlayPane.xcodeproj` and run the `PlayPane` scheme, or use:
@@ -73,7 +75,7 @@ The local app asks you to continue to the native camera permission prompt. Grant
 - **Device**, **Audio**, and **Help** remain in the menu bar when gameplay controls are hidden. In fullscreen, move to the top edge to reveal the native menu bar.
 - Fullscreen, layout, and controls have no capture/audio-session ownership. Native preview identity and coordinator generations are covered by regression checks.
 
-The fullscreen development build is `.build/fullscreen-milestone/PlayPane.app`. See [fullscreen evidence and limits](docs/FULLSCREEN_VALIDATION.md). The final suite has 63 passing standalone assertions, including native view/layout/recomposition checks—not just value-model tests.
+See [fullscreen evidence and limits](docs/FULLSCREEN_VALIDATION.md). The standalone regression suite covers native view/layout/recomposition behavior in addition to value-model tests; it does not replace physical fullscreen acceptance.
 
 ### Game audio
 
