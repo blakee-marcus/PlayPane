@@ -1,120 +1,171 @@
-# PlayPane
+<p align="center">
+  <img src="Assets/AppIcon/PlayPane.png" alt="PlayPane app icon" width="160">
+</p>
 
-**Your console. Your Mac.**
+<h1 align="center">PlayPane</h1>
 
-PlayPane is an open-source, native macOS app intended to turn a MacBook into a display for a game console using a USB HDMI capture card. Built with SwiftUI and AVFoundation, it aims to provide a focused, lightweight alternative to opening OBS just to play.
+<p align="center">
+  <strong>Turn your Mac into a console display.</strong><br>
+  Tested with PS5. A native macOS viewer for an HDMI capture card, built for playing rather than recording.
+</p>
 
-> **Status: pre-alpha / real PS5 playback exercised.** The native app displays live PS5 video and supports native fullscreen with hidden gameplay controls. The local tester confirmed audible game audio synchronized through fullscreen transitions. This is qualitative hardware evidence, not a measured latency or stability certification. Extended stability, broader recovery conditions, and compatibility remain unverified. There is no published release/download.
+<p align="center">
+  <a href="https://github.com/blakee-marcus/PlayPane/stargazers">Star the project</a> ·
+  <a href="https://github.com/blakee-marcus/PlayPane/subscription">Watch updates</a> ·
+  <a href="#build-from-source">Build locally now</a> ·
+  <a href="https://github.com/blakee-marcus/PlayPane/issues">Open an issue</a>
+</p>
 
-**Latest local hardening:** same-port video auto-reconnect is now user-confirmed, and the app reports actual cadence/jitter/drop diagnostics. The observed card advertises 1080p60 but the tested candidate still delivers **25 FPS**, so stable 60 FPS and reduced end-to-end latency are **not established**. A current optimized, ad-hoc-signed local candidate is available at `.build/icon-candidate/PlayPane.app`; public signing/notarization remains a release gate. See [hardening evidence](docs/PERFORMANCE_HARDENING.md) and [local release instructions](docs/RELEASE.md).
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-111827?logo=apple&logoColor=white" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/Swift-6-FA7343?logo=swift&logoColor=white" alt="Swift 6">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/status-pre--alpha-d97706" alt="Pre-alpha">
+</p>
 
-## The idea
+> **Pre-alpha:** real PS5 video, audio, and native fullscreen have been exercised on a Mac. There is no published release or download yet: [build locally now](#build-from-source), then [star the project](https://github.com/blakee-marcus/PlayPane/stargazers) or [watch updates](https://github.com/blakee-marcus/PlayPane/subscription) for the first signed release. Expect hardware-specific gaps and unfinished recovery paths.
+
+## What it is
+
+PlayPane puts a console's HDMI output in a native macOS window through a USB HDMI capture card. It is meant for the simple case: connect a console, choose the capture device, and play on the Mac screen without opening a production tool first.
 
 ```text
-PS5 ──HDMI──> USB HDMI capture card ──USB──> MacBook ──> PlayPane
+Console ── HDMI ──> USB HDMI capture card ── USB ──> Mac ──> PlayPane
 ```
 
-A MacBook's HDMI port, when present, is an **output**, not a console video input. A supported USB capture device is required. PlayPane is local capture, not game streaming or PS Remote Play, so the signal path does not depend on your network.
+PlayPane is **not OBS**: it does not record, stream, add overlays, or expose a virtual camera. It is **not Remote Play**: it reads a local HDMI signal and does not depend on a network game-streaming session.
 
-## What we're building first
+## What works now
 
-- A real PS5 video preview in a native macOS window.
-- Game audio through the Mac's selected audio output.
-- Fullscreen viewing without recording or streaming UI.
-- Device selection and clear connection/permission errors.
-- Reproducible display-latency and frame-pacing measurements against OBS on the **same** hardware.
+- Live PS5 gameplay video has been exercised through a USB capture card.
+- Game audio has been exercised through the Mac's selected output.
+- Native macOS fullscreen works with gameplay controls hidden when the view is healthy.
+- Same-port video unplug/replug recovery has been confirmed by a user.
+- Video and audio are discovered independently, with explicit device selection when hardware is ambiguous.
+- The app reports requested mode, active dimensions, cadence, jitter, gaps, and capture drops to make hardware behavior inspectable.
 
-The first working build should do one thing well: **let you play using the Mac screen**. Streaming, recording, overlays, accounts, and remote access are out of scope.
+### What is not established yet
+
+- The tested card advertises 1080p60 but delivered **25 FPS** in the observed run. Stable 60 FPS is not established.
+- End-to-end latency and any advantage over OBS have not been measured.
+- Automatic audio recovery is covered by software checks; hardware acceptance is still pending.
+- Xbox and Nintendo Switch compatibility have not been verified.
+- There is no Developer ID signing, notarization, public release, or downloadable app.
+
+## Why this exists
+
+A MacBook's HDMI port, when present, is normally an output. It cannot receive a console signal by itself. PlayPane explores a narrower alternative to turning OBS into a game monitor: a small native app that stays focused on the live picture and audio.
+
+The project is intentionally evidence-led. Capture cards negotiate their own formats, buffering, and frame delivery. A card that advertises 60 FPS may not deliver 60 unique gameplay frames, so PlayPane reports what the running session actually observes instead of promising a number from metadata.
 
 ## Hardware and setup
 
-**Initial test platform:** Apple Silicon MacBook + a USB Video Class (UVC) HDMI capture device. We will document verified macOS versions, frame rates, and device compatibility as testing progresses.
+You need:
 
-1. Connect the console's HDMI output to the capture card's HDMI input.
-2. Connect the capture card's USB output to your MacBook.
-3. On PS5, if capture is black, check **Settings → System → HDMI → Enable HDCP** and disable HDCP for gameplay capture. HDCP-protected content (including many media apps) is not supported.
-4. Allow PlayPane camera access when prompted, and microphone/audio-input access if required for the capture device's audio.
-5. Select the USB video device in PlayPane and connect it. Then use **Audio → Start Game Audio** for capture-card sound.
+- A Mac running macOS 14 or later. The current source target is Apple Silicon; Intel/universal distribution has not been exercised.
+- A console with HDMI output.
+- A USB Video Class (UVC) HDMI capture card with an HDMI input.
+- A USB connection with enough bandwidth for the mode your card actually delivers.
 
-A capture card imposes its own limits. A 30 fps device cannot become 60 fps through software. Resolution, frame rate, USB bandwidth, capture-device buffering, and macOS rendering all affect results.
+1. Connect the console HDMI output to the capture card's HDMI input.
+2. Connect the card to the Mac.
+3. On PS5, disable HDCP for gameplay capture: **Settings → System → HDMI → Enable HDCP**. HDCP-protected content, including many media apps, is not supported.
+4. Grant camera access when macOS asks. Grant audio-input access only when PlayPane explains that it is needed for the capture card's audio.
+5. Select the USB video device and choose **Connect**.
+6. Use **Audio → Start Game Audio** for capture-card sound.
 
-## Development
+PlayPane does not use the built-in microphone as a fallback. Video and audio may appear as separate USB devices, and unknown or ambiguous hardware requires an explicit source choice.
 
-- **Language:** Swift
-- **UI:** SwiftUI, with AppKit interop where necessary
-- **Capture:** AVFoundation
-- **Video baseline:** Start with `AVCaptureVideoPreviewLayer` in a native view; profile before investing in custom Metal rendering
-- **Audio:** AVFoundation / macOS audio APIs, validated on real capture hardware
+## Build from source
 
-The repository includes `PlayPane.xcodeproj` with a shared `PlayPane` scheme and a dependency-free SwiftPM executable. Minimum target: macOS 14; source compiles in Swift 6 mode.
+There is no public binary to download yet. The supported path today is to build locally with Swift Package Manager and the included scripts.
+
+### Requirements
+
+- macOS 14 or later
+- Swift 6 toolchain
+- A connected capture card for physical playback checks
+
+The repository includes `PlayPane.xcodeproj` and a dependency-free SwiftPM executable. The command-line-tools build path has been exercised. A full Xcode build remains unverified on the development Mac because full Xcode is not installed there.
 
 ```bash
-# Controlled-input state assertions plus a warnings-as-errors app build
+# State assertions plus a warnings-as-errors app build
 bash scripts/test.sh
 
-# Build an optimized ad-hoc-signed local candidate without replacing an existing bundle
-bash scripts/build-app.sh .build/my-next-candidate/PlayPane.app
-open .build/my-next-candidate/PlayPane.app
+# Build an optimized local candidate at a new path
+bash scripts/build-app.sh .build/my-candidate/PlayPane.app
+open .build/my-candidate/PlayPane.app
 ```
 
-The Command Line Tools route was exercised. Full Xcode is not installed on the development Mac, so an Xcode build remains unverified. With Xcode installed, open `PlayPane.xcodeproj` and run the `PlayPane` scheme, or use:
+For the Xcode path, open `PlayPane.xcodeproj` and run the shared `PlayPane` scheme, or run:
 
 ```bash
 xcodebuild -project PlayPane.xcodeproj -scheme PlayPane -configuration Debug build
 ```
 
-The shared scheme builds/runs the application; it does not yet contain an XCTest target. This Mac's Command Line Tools do not provide `XCTest` or `Testing`, so `scripts/test.sh` compiles and executes standalone assertions against the production state model instead of claiming `swift test` support. These checks do not validate capture hardware.
+The local packaging and release notes are in [docs/RELEASE.md](docs/RELEASE.md). Local candidates are ad-hoc signed for development and are not public downloads.
 
-The local app asks you to continue to the native camera permission prompt. Granting permission is your choice. After permission, choose **Connect** or select the USB device from the Device menu. Received frames do not prove a valid HDMI signal: some cards generate their own no-signal image.
+## Compatibility and evidence
 
-### Fullscreen and controls
+This table separates observed behavior from assumptions. “Not verified” is intentional.
 
-- Use the standard green window button or **View → Enter Full Screen** (`⌃⌘F`). macOS owns the fullscreen Space and exit behavior; PlayPane does not create a borderless imitation.
-- Video uses aspect-fit, not fill/crop. A 16:9 console source retains its ratio with black letterboxing/pillarboxing as needed.
-- Device/audio/help toolbar items hide during healthy gameplay. Use **View → Show Controls During Gameplay** (`⌥⌘T`) to keep them visible. Setup and recovery keep controls available.
-- **Device**, **Audio**, and **Help** remain in the menu bar when gameplay controls are hidden. In fullscreen, move to the top edge to reveal the native menu bar.
-- Fullscreen, layout, and controls have no capture/audio-session ownership. Native preview identity and coordinator generations are covered by regression checks.
+| Source | Status | Evidence boundary |
+| --- | --- | --- |
+| PS5 gameplay video | **Exercised** | Real HDMI capture path; tested hardware delivered 25 FPS in the observed run |
+| PS5 game audio | **Exercised** | Audible capture-card audio through the Mac output; extended hardware recovery and output-switch coverage remain pending |
+| macOS native fullscreen | **Exercised** | Real fullscreen transitions tested; long-session and multi-display coverage remain pending |
+| Same-port video reconnect | **User-confirmed** | Video recovered after unplug/replug on the same port |
+| Automatic audio recovery | **Software-verified** | Production state/recovery checks pass; physical hardware acceptance remains pending |
+| Xbox | **Not verified** | No compatibility result published |
+| Nintendo Switch | **Not verified** | No compatibility result published |
+| 60 FPS / low latency | **Not established** | Observed card advertised 1080p60 but delivered 25 FPS; no matched latency test yet |
 
-See [fullscreen evidence and limits](docs/FULLSCREEN_VALIDATION.md). The standalone regression suite covers native view/layout/recomposition behavior in addition to value-model tests; it does not replace physical fullscreen acceptance.
-
-### Game audio
-
-Use **Audio → Start Game Audio** after video is connected. If microphone access is needed, the app explains why before you explicitly choose **Allow Capture Audio…** and answer the native prompt. This permission is for the capture card's audio input, not the built-in microphone.
-
-- Video and audio are discovered independently. The observed MACROSILICON card presents `USB Video` and `USB Digital Audio` with different IDs.
-- One unambiguous match using observed USB location and vendor/product identifiers can preselect the audio input. Unknown or ambiguous hardware requires an explicit USB source choice. The app never falls back to a built-in microphone or changes the system microphone.
-- Playback uses `AVCaptureAudioPreviewOutput` with **System Default** routing. The observed default output was **External Headphones**. Initial monitoring gain is 50%; mute/unmute changes preview volume without rebuilding the audio session. Normal Mac output volume remains yours to control.
-- The Audio menu and **Audio Status and Help…** provide source selection, start/stop, mute, scan, permission guidance, and status. No custom audio engine, recording, or streaming is introduced.
-- Sample delivery, real audibility, and A/V synchronization are separate evidence. The attached card advertises 96 kHz mono to AVFoundation; pitch, channel content, and sound quality still need a listening check.
-
-To build without replacing an existing running bundle:
-
-```bash
-bash scripts/build-app.sh .build/audio-milestone/PlayPane.app
-# Quit the previous app before opening the updated build.
-open .build/audio-milestone/PlayPane.app
-```
-
-Local ad-hoc development signatures may require permissions again after rebuilding. The local tester has now confirmed audible, synchronized PS5 audio through fullscreen transitions; measured A/V offset, listening duration, output-switching coverage, and extended stability remain unverified. See [game-audio validation](docs/GAME_AUDIO_VALIDATION.md). Output-device selection, monitoring-volume UI, and saved preferences are tracked separately in [Audio Settings #9](https://github.com/blakee-marcus/PlayPane/issues/9); baseline audible playback remains [#3](https://github.com/blakee-marcus/PlayPane/issues/3).
-
-See [CaptureStage evidence](docs/CAPTURE_STAGE_VALIDATION.md), [contributing](CONTRIBUTING.md), [validation approach](docs/VALIDATION.md), and [engineering guidance](AGENTS.md).
+Read the supporting evidence in [performance hardening](docs/PERFORMANCE_HARDENING.md), [game audio validation](docs/GAME_AUDIO_VALIDATION.md), [fullscreen validation](docs/FULLSCREEN_VALIDATION.md), and the [validation protocol](docs/VALIDATION.md).
 
 ## Roadmap
 
-Development is tracked in [GitHub Issues](https://github.com/blakee-marcus/PlayPane/issues). Priorities are:
+The next useful milestones are:
 
-1. First live video frame on macOS
-2. Working game audio
-3. Fullscreen display and minimal controls
-4. Measured latency / frame pacing against OBS
-5. Recovery, device compatibility, and a repeatable release process
+1. Identify why the tested card delivers 25 FPS despite its 1080p60 advertisement.
+2. Run a matched PS5-through-PlayPane vs. OBS latency and frame-pacing test.
+3. Complete physical audio recovery, output-switching, and sustained-session checks.
+4. Verify additional capture cards and console sources instead of assuming compatibility.
+5. Establish a reproducible Developer ID signing, notarization, and clean-Mac first-launch path.
+6. Publish a release only when the evidence and distribution gates are ready.
 
-Issue descriptions define what must be demonstrated before a milestone can be called complete.
+Progress and open questions live in [GitHub Issues](https://github.com/blakee-marcus/PlayPane/issues).
 
 ## Contributing
 
-Bug reports, capture-card compatibility results, and focused pull requests are welcome. Please include macOS version, Mac model, capture card, observed input format, and a reproducible test path. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The most useful contributions right now are reproducible capture-card results, focused fixes, and documentation that makes hardware behavior clearer.
+
+For a hardware report, include:
+
+- Mac model, chip, and macOS version
+- Capture-card make/model and USB route (direct, hub, or dock)
+- Console and HDMI output settings
+- Advertised format and the format actually selected
+- Whether video, audio, fullscreen, and reconnect worked
+- Exact reproduction steps for black frames, freezes, audio problems, or disconnects
+
+For a pull request, keep the change focused, include the commands and results you ran, and separate real-hardware checks from software-only checks. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Technical notes
+
+- **UI:** SwiftUI with AppKit interop where native video views need it
+- **Capture:** AVFoundation and `AVCaptureVideoPreviewLayer`
+- **Audio:** AVFoundation / macOS audio APIs
+- **Target:** macOS 14+, Swift 6 mode
+- **Scope:** no recording, streaming, accounts, controller remapping, or third-party runtime dependencies
+
+Deeper implementation and validation notes:
+
+- [CaptureStage validation](docs/CAPTURE_STAGE_VALIDATION.md)
+- [Performance and recovery hardening](docs/PERFORMANCE_HARDENING.md)
+- [Validation protocol](docs/VALIDATION.md)
+- [Release process and distribution gates](docs/RELEASE.md)
+- [Engineering guidance](AGENTS.md)
 
 ## License
 
-[MIT](LICENSE) © 2026 Blake Marcus.
+PlayPane is released under the [MIT License](LICENSE) © 2026 Blake Marcus.
