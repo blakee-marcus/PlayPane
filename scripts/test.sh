@@ -7,7 +7,7 @@ swiftc -swift-version 6 -warnings-as-errors -parse-as-library \
   Tests/PlayPaneTests/CaptureCoordinatorTests.swift \
   -o .build/CaptureCoordinatorTests
 .build/CaptureCoordinatorTests
-for TEST in VideoModeTests FrameTimingTests CaptureRecoveryTests VideoOutputTests VideoConnectionTimingTests; do
+for TEST in VideoModeTests CaptureNegotiationTests FrameTimingTests CaptureRecoveryTests VideoOutputTests VideoConnectionTimingTests; do
   swiftc -swift-version 6 -warnings-as-errors -parse-as-library \
     Sources/PlayPane/Capture/*.swift \
     "Tests/PlayPaneTests/$TEST.swift" \

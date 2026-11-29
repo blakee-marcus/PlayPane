@@ -186,6 +186,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
     private var lastPublished = 0.0
     private var timing = FrameTiming()
     private var modeDescription = ""
+    private var negotiation: CaptureNegotiationDiagnostics?
 
     override init() {
         super.init()
@@ -231,6 +232,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         queue.async {
             self.stopOnQueue()
             self.generation = generation
+            self.timing = FrameTiming()
             guard let device = self.availableDevices().first(where: { $0.uniqueID == id }) else {
                 self.onEvent?(.failure(generation, "The selected USB capture device is no longer available."))
                 return
@@ -250,7 +252,6 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                     try self.configureMode(device)
                 }
                 self.output = output
-                self.timing = FrameTiming()
                 self.lastFrame = ProcessInfo.processInfo.systemUptime
                 self.lastPublished = 0
                 for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
@@ -262,15 +263,19 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                         }
                     })
                 }
-                self.session.startRunning()
-                guard self.session.isRunning else {
+                let didStart = self.startAndPublishPostStart(
+                    generation: generation,
+                    start: {
+                        self.session.startRunning()
+                        return self.session.isRunning
+                    },
+                    readback: { self.makePostStartReadback(device: device, output: output) }
+                )
+                guard didStart else {
                     self.onEvent?(.failure(generation, "The capture session did not start."))
                     self.stopOnQueue()
                     return
                 }
-                let active = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-                self.modeDescription += "\nActive device: \(active.width) × \(active.height); duration bounds "
-                    + String(format: "%.3f…%.3f ms", CMTimeGetSeconds(device.activeVideoMinFrameDuration) * 1000, CMTimeGetSeconds(device.activeVideoMaxFrameDuration) * 1000)
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
                 timer.schedule(deadline: .now() + 1, repeating: 1)
                 timer.setEventHandler { [weak self] in
@@ -306,6 +311,98 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         }
     }
 
+    static func readConnectionDurations(
+        _ endpoints: [(endpoint: String, connection: any VideoFrameDurationConfigurable)]
+    ) -> [CaptureConnectionDurationReadback] {
+        endpoints.map { endpoint, connection in
+            let minSupported = connection.isVideoMinFrameDurationSupported
+            let maxSupported = connection.isVideoMaxFrameDurationSupported
+            return CaptureConnectionDurationReadback(
+                endpoint: endpoint,
+                minSupported: minSupported,
+                minDuration: minSupported ? connection.videoMinFrameDuration : nil,
+                maxSupported: maxSupported,
+                maxDuration: maxSupported ? connection.videoMaxFrameDuration : nil
+            )
+        }
+    }
+
+    func beginNegotiation(
+        advertised: VideoMode?,
+        requestedDuration: CMTime?,
+        generation: Int
+    ) {
+        self.generation = generation
+        negotiation = CaptureNegotiationDiagnostics(
+            advertised: advertised,
+            requestedDuration: requestedDuration
+        )
+        publishNegotiationDiagnostics(generation: generation)
+    }
+
+    @discardableResult
+    func startAndPublishPostStart(
+        generation: Int,
+        start: () -> Bool,
+        readback: () -> CaptureNegotiatedReadback
+    ) -> Bool {
+        guard self.generation == generation, start() else { return false }
+        negotiation?.negotiated = readback()
+        publishNegotiationDiagnostics(generation: generation)
+        return true
+    }
+
+    func recordDelivered(
+        format: NativeVideoFormat,
+        sourceFPS: Double?,
+        sourceIntervals: Int,
+        generation: Int
+    ) {
+        guard self.generation == generation else { return }
+        negotiation?.delivered = format
+        negotiation?.deliveredSourceFPS = sourceFPS
+        negotiation?.deliveredSourceIntervals = sourceIntervals
+        publishNegotiationDiagnostics(generation: generation)
+    }
+
+    private func publishNegotiationDiagnostics(generation: Int) {
+        guard let negotiation else { return }
+        modeDescription = negotiation.summary
+        onEvent?(.diagnostics(generation, modeDescription + "\n" + timing.summary))
+    }
+
+    private func makePostStartReadback(
+        device: AVCaptureDevice,
+        output: AVCaptureVideoDataOutput
+    ) -> CaptureNegotiatedReadback {
+        let activeDescription = device.activeFormat.formatDescription
+        let active = CMVideoFormatDescriptionGetDimensions(activeDescription)
+        var knownEndpoints: [(endpoint: String, connection: any VideoFrameDurationConfigurable)] = []
+        var unavailableEndpoints = ["preview layer connection: unavailable to capture worker"]
+        if let connection = output.connection(with: .video) {
+            knownEndpoints.append(("diagnostic video output", connection))
+        } else {
+            unavailableEndpoints.append("diagnostic video output: unavailable after startup")
+        }
+        return CaptureNegotiatedReadback(
+            format: NativeVideoFormat(
+                width: active.width,
+                height: active.height,
+                mediaSubtype: CMFormatDescriptionGetMediaSubType(activeDescription)
+            ),
+            deviceMinDuration: device.activeVideoMinFrameDuration,
+            deviceMaxDuration: device.activeVideoMaxFrameDuration,
+            connections: Self.readConnectionDurations(knownEndpoints),
+            unavailableEndpoints: unavailableEndpoints
+        )
+    }
+
+    static func requestedDuration(for mode: VideoMode) -> CMTime {
+        if mode.targetFPS == mode.maxFPS { return mode.minFrameDuration }
+        if mode.targetFPS == mode.minFPS { return mode.maxFrameDuration }
+        return CMTime(value: 1, timescale: 60)
+    }
+
     private func stopOnQueue() {
         sessionObservers.forEach(NotificationCenter.default.removeObserver)
         sessionObservers.removeAll()
@@ -318,6 +415,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         session.outputs.forEach(session.removeOutput)
         session.commitConfiguration()
         output = nil
+        negotiation = nil
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -329,9 +427,22 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         lastPublished = lastFrame
         let format = CMSampleBufferGetFormatDescription(sampleBuffer)
         let dimensions = format.map { CMVideoFormatDescriptionGetDimensions($0) }
+        if let format, let dimensions {
+            recordDelivered(
+                format: NativeVideoFormat(
+                    width: dimensions.width,
+                    height: dimensions.height,
+                    mediaSubtype: CMFormatDescriptionGetMediaSubType(format)
+                ),
+                sourceFPS: timing.sourceFPS,
+                sourceIntervals: timing.sourceIntervalCount,
+                generation: generation
+            )
+        } else {
+            publishNegotiationDiagnostics(generation: generation)
+        }
         let description = dimensions.map { "Received frame: \($0.width) × \($0.height)" } ?? "Receiving video frames"
         onEvent?(.frame(generation, description))
-        onEvent?(.diagnostics(generation, modeDescription + "\n" + timing.summary))
     }
 
     func captureOutput(_ output: AVCaptureOutput, didDrop sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -346,24 +457,30 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         }
         let modes = options.map { format, range in
             let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            return VideoMode(width: size.width, height: size.height, minFPS: range.minFrameRate, maxFPS: range.maxFrameRate)
+            return VideoMode(
+                width: size.width,
+                height: size.height,
+                minFPS: range.minFrameRate,
+                maxFPS: range.maxFrameRate,
+                mediaSubtype: CMFormatDescriptionGetMediaSubType(format.formatDescription),
+                minFrameDuration: range.minFrameDuration,
+                maxFrameDuration: range.maxFrameDuration
+            )
         }
         guard let index = VideoMode.preferredIndex(in: modes) else {
-            modeDescription = "Device exposes no selectable mode; using native default."
+            beginNegotiation(advertised: nil, requestedDuration: nil, generation: generation)
             return
         }
-        let (format, range) = options[index]
+        let (format, _) = options[index]
         let mode = modes[index]
         // Fixed-rate cards may advertise 60.00024, not exactly 60.
-        let duration = mode.targetFPS == range.maxFrameRate ? range.minFrameDuration
-            : (mode.targetFPS == range.minFrameRate ? range.maxFrameDuration
-               : CMTime(seconds: 1 / mode.targetFPS, preferredTimescale: 1_000_000_000))
+        let duration = Self.requestedDuration(for: mode)
         try device.lockForConfiguration()
         defer { device.unlockForConfiguration() }
         device.activeFormat = format
         device.activeVideoMinFrameDuration = duration
         device.activeVideoMaxFrameDuration = duration
         Self.applyFrameDuration(duration, to: session.connections)
-        modeDescription = "Requested \(mode.width) × \(mode.height) at \(String(format: "%.3f", mode.targetFPS)) fps; native diagnostic buffers."
+        beginNegotiation(advertised: mode, requestedDuration: duration, generation: generation)
     }
 }

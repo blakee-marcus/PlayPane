@@ -3,6 +3,30 @@ import Foundation
 /// Constant-space metadata-only measurement. Never stores or copies a video buffer.
 /// Source timestamps and callback delivery are not screen presentation/HDMI latency.
 struct FrameTiming: Sendable {
+    private struct RecentCadence: Sendable {
+        var mean: Double?
+        var count = 0
+
+        mutating func add(_ value: Double) {
+            guard value.isFinite, value > 0 else { return }
+            guard let mean else {
+                self.mean = value
+                count = 1
+                return
+            }
+            let relativeChange = abs(value - mean) / mean
+            if relativeChange > 0.25 {
+                self.mean = value
+                count = 1
+                return
+            }
+            self.mean = mean + 0.2 * (value - mean)
+            count = relativeChange <= 0.05 ? count + 1 : 1
+        }
+
+        var fps: Double? { mean.map { 1 / $0 } }
+    }
+
     private struct Intervals: Sendable {
         var count = 0
         var mean = 0.0
@@ -18,6 +42,7 @@ struct FrameTiming: Sendable {
         var fps: Double? { count > 0 && mean > 0 ? 1 / mean : nil }
     }
     private var source = Intervals()
+    private var recentSource = RecentCadence()
     private var delivery = Intervals()
     private var lastPTS: Double?
     private var lastArrival: Double?
@@ -26,6 +51,9 @@ struct FrameTiming: Sendable {
     private(set) var lastDropReason = "none"
     private(set) var discontinuities = 0
     var sourceFPS: Double? { source.fps }
+    var sourceIntervalCount: Int { source.count }
+    var recentSourceFPS: Double? { recentSource.fps }
+    var recentSourceIntervalCount: Int { recentSource.count }
     var deliveryFPS: Double? { delivery.fps }
     var deliveryJitterMilliseconds: Double {
         delivery.count > 0 ? sqrt(max(0, delivery.m2 / Double(delivery.count))) * 1000 : 0
@@ -39,10 +67,15 @@ struct FrameTiming: Sendable {
         lastArrival = arrivalTime
         if let pts = presentationTime, pts.isFinite {
             if let lastPTS {
-                if pts > lastPTS { source.add(pts - lastPTS) }
+                if pts > lastPTS {
+                    let interval = pts - lastPTS
+                    source.add(interval)
+                    recentSource.add(interval)
+                }
                 else {
                     discontinuities += 1
                     source = Intervals()
+                    recentSource = RecentCadence()
                 }
             }
             lastPTS = pts

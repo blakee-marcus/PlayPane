@@ -13,7 +13,15 @@ struct VideoCapabilities {
             let options = device.formats.flatMap { f in f.videoSupportedFrameRateRanges.map { (f, $0) } }
             let modes = options.map { format, range in
                 let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                return VideoMode(width: size.width, height: size.height, minFPS: range.minFrameRate, maxFPS: range.maxFrameRate)
+                return VideoMode(
+                    width: size.width,
+                    height: size.height,
+                    minFPS: range.minFrameRate,
+                    maxFPS: range.maxFrameRate,
+                    mediaSubtype: CMFormatDescriptionGetMediaSubType(format.formatDescription),
+                    minFrameDuration: range.minFrameDuration,
+                    maxFrameDuration: range.maxFrameDuration
+                )
             }
             let active = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             var report: [String: Any] = [
@@ -22,12 +30,19 @@ struct VideoCapabilities {
                 "activeMinDurationSeconds": CMTimeGetSeconds(device.activeVideoMinFrameDuration),
                 "activeMaxDurationSeconds": CMTimeGetSeconds(device.activeVideoMaxFrameDuration),
                 "advertisedModes": modes.map { m in
-                    ["width": Double(m.width), "height": Double(m.height), "minFPS": m.minFPS, "maxFPS": m.maxFPS]
+                    [
+                        "width": Double(m.width), "height": Double(m.height),
+                        "minFPS": m.minFPS, "maxFPS": m.maxFPS,
+                        "descriptorID": m.descriptorID, "descriptor": m.descriptor
+                    ]
                 }
             ]
             if let index = VideoMode.preferredIndex(in: modes) {
                 let mode = modes[index]
-                report["recommended"] = ["width": Double(mode.width), "height": Double(mode.height), "targetFPS": mode.targetFPS]
+                report["recommended"] = [
+                    "width": Double(mode.width), "height": Double(mode.height),
+                    "targetFPS": mode.targetFPS, "descriptorID": mode.descriptorID
+                ]
             }
             return report
         }

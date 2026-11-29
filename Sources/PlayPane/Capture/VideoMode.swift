@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 /// Advertised capability only; delivery and presentation must be measured separately.
@@ -6,8 +7,47 @@ struct VideoMode: Sendable {
     let height: Int32
     let minFPS: Double
     let maxFPS: Double
+    let mediaSubtype: UInt32
+    let minFrameDuration: CMTime
+    let maxFrameDuration: CMTime
+
+    init(width: Int32, height: Int32, minFPS: Double, maxFPS: Double,
+         mediaSubtype: UInt32 = 0, minFrameDuration: CMTime = .invalid,
+         maxFrameDuration: CMTime = .invalid) {
+        self.width = width
+        self.height = height
+        self.minFPS = minFPS
+        self.maxFPS = maxFPS
+        self.mediaSubtype = mediaSubtype
+        self.minFrameDuration = minFrameDuration
+        self.maxFrameDuration = maxFrameDuration
+    }
 
     var targetFPS: Double { max(minFPS, min(60, maxFPS)) }
+
+    /// Stable native identity: no enumeration index and no rounded frame rate.
+    var descriptorID: String {
+        "\(width)x\(height):subtype=\(String(format: "%08X", mediaSubtype)):"
+            + "fps=\(String(format: "%016llX", minFPS.bitPattern))-\(String(format: "%016llX", maxFPS.bitPattern)):"
+            + "duration=\(Self.exactTime(minFrameDuration))-\(Self.exactTime(maxFrameDuration))"
+    }
+
+    var descriptor: String {
+        "\(width) × \(height); subtype \(Self.fourCC(mediaSubtype)); "
+            + "rate \(String(format: "%.17g", minFPS))…\(String(format: "%.17g", maxFPS)) fps; "
+            + "duration \(Self.exactTime(minFrameDuration))…\(Self.exactTime(maxFrameDuration)) s"
+    }
+
+    private static func exactTime(_ time: CMTime) -> String {
+        "\(time.value)/\(time.timescale)@\(time.epoch)#\(time.flags.rawValue)"
+    }
+
+    private static func fourCC(_ value: UInt32) -> String {
+        let bytes = [UInt8((value >> 24) & 0xff), UInt8((value >> 16) & 0xff), UInt8((value >> 8) & 0xff), UInt8(value & 0xff)]
+        let printable = bytes.allSatisfy { (32...126).contains($0) }
+        return printable ? "'\(String(bytes: bytes, encoding: .ascii)!)' (0x\(String(format: "%08X", value)))"
+            : "0x\(String(format: "%08X", value))"
+    }
 
     static func preferredIndex(in modes: [VideoMode]) -> Int? {
         let valid = modes.indices.filter {

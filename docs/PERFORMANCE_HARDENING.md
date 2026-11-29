@@ -2,7 +2,7 @@
 
 ## Evidence boundary
 
-This change selects an advertised mode and adds measurement; it does **not** establish 60 displayed frames per second, a latency reduction, or a release certification. Physical acceptance remains separate from deterministic tests.
+This change selects an advertised mode and adds measurement; it does **not** establish 60 displayed frames per second, a latency reduction, physical compliance, capture-card compatibility, or a release certification. Physical acceptance remains separate from deterministic tests.
 
 ## Recorded live acceptance results
 
@@ -47,7 +47,9 @@ The policy prioritizes near-60 cadence before resolution, prefers 16:9 and up to
 - The secondary `AVCaptureVideoDataOutput` is for metadata/readiness only. `videoSettings = [:]` requests device-native samples per the installed macOS SDK's `AVCaptureVideoDataOutput.h` contract; the previous unspecified settings request default uncompressed samples. Native settings can avoid an unnecessary diagnostic decode/conversion, but the actual hardware cost difference must be profiled.
 - `alwaysDiscardsLateVideoFrames = true` remains explicit. This bounds diagnostic backlog; it is not a control over private preview-layer or USB-card buffering.
 - Per-frame work stores only scalar timing statistics in constant space. No sample or pixel buffer is retained. UI summaries update at most approximately once per second.
-- Connection Help reports requested mode, post-start active device dimensions/duration bounds, sample PTS cadence, callback cadence, callback interval standard deviation/worst gap, explicit AVFoundation drop count/reason, and PTS resets. Values accumulate since the current connection and reset on restart.
+- Connection Help distinguishes the selected advertised native descriptor, the exact pre-start duration request, post-start active format/device/connection duration readback, and delivered sample native format and source-PTS cadence. Native subtype, exact rational durations, and exact rate bounds are retained; descriptor identity does not use discovery order or rounded FPS. Delivered cadence is compared only after 30 valid source intervals, is labeled as source PTS rather than display FPS, and resets its evidence window after a timestamp discontinuity. Every comparable mismatch is labeled `DISCREPANCY`; warmup remains explicitly pending rather than claiming no discrepancy.
+- Post-start connection readback names the diagnostic video-output endpoint. Unsupported duration properties are reported as `unsupported/unknown`, are not read, and are not treated as mismatches. The preview layer is owned by the UI and its connection is not available to the capture worker, so Connection Help labels preview readback unavailable rather than assigning an array-position identity or inventing a value.
+- Connection Help continues to report sample PTS cadence, callback cadence, callback interval standard deviation/worst gap, explicit AVFoundation drop count/reason, and PTS resets. Values accumulate since the current connection and reset on restart.
 - Timestamp gaps and explicit drop callbacks are distinct. Neither counter measures frames actually scanned out by the screen. The native preview API does not expose an application presentation-completion callback here.
 
 ## Baseline process sample
@@ -85,6 +87,8 @@ The existing native fullscreen architecture is retained, not replaced. Aspect-fi
 6. Follow `docs/VALIDATION.md` for filmed common-reference PS5-to-display latency distributions, uncertainty, and a matched OBS run. A software timestamp or callback rate is not an end-to-end result.
 
 ## Regression commands
+
+Before implementation, the five existing mode-policy fixtures recommended indices `2,1,0,nil,1`. Compiling the same fixture recorder against the base `VideoMode.swift` and the changed file produced byte-identical output after implementation: `2,1,0,nil,1`. The focused negotiation tests additionally cover native-subtype identity, rates that share rounded display text, exact fixed-rate duration preservation, cadence warmup, stable 25-vs-60 source-PTS discrepancies, endpoint attribution, unsupported-property guards, ordered production-worker lifecycle publication, and native-default post-start/delivered evidence.
 
 `bash scripts/test.sh` passes the state, audio, native-stage, mode-policy, scalar-timing, production-coordinator recovery, native diagnostic-output, and connection-timing assertions, followed by a warnings-as-errors build. Initial missing-feature runs failed before implementation, including the missed-removal-notification recovery regression. The output-settings check was adjusted for observed SDK behavior where an unattached native-format output returns nil settings, not an empty dictionary; no decoder/pixel-format keys are forced. Packaging contracts, including collision refusal, run independently through `python3 Tests/packaging_test.py`.
 
