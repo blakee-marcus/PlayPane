@@ -33,14 +33,14 @@ jobs:
         run: bash scripts/test.sh
 
       - name: Run packaging contract checks
-        run: python3 Tests/packaging_test.py
+        run: |
+          python3 Tests/packaging_test.py
+          python3 Tests/release_packaging_test.py
 
       - name: Build and verify local ad-hoc candidate
         env:
           APP_VERSION: 0.1.0
           APP_BUILD: 1
         run: |
-          bash scripts/build-app.sh .build/ci/PlayPane.app
-          bash scripts/verify-app.sh .build/ci/PlayPane.app
-          unzip -t .build/ci/PlayPane.zip
-          (cd .build/ci && shasum -a 256 -c PlayPane.zip.sha256)
+          bash scripts/package-release.sh dist/PlayPane-v0.1.0
+          python3 scripts/verify-release.py dist/PlayPane-v0.1.0
