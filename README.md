@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/status-pre--alpha-d97706" alt="Pre-alpha">
 </p>
 
-> **Pre-alpha:** real PS5 video, audio, native fullscreen, automatic same-port USB recovery, and delayed full-device reconnection have been exercised on the tested Mac and capture card. There is no published release or download yet: [build locally now](#build-from-source), then [star the project](https://github.com/blakee-marcus/PlayPane/stargazers) or [watch updates](https://github.com/blakee-marcus/PlayPane/subscription) for a future signed release. Expect hardware-specific gaps; this is not a claim of broad device compatibility.
+> **Pre-alpha:** real PS5 video, audio, native fullscreen, automatic same-port USB recovery, and delayed full-device reconnection have been exercised on the tested Mac and capture card. Version 0.1.0 is a **source-only** release: GitHub will provide the `v0.1.0` tag and standard source archives, with no `.app`, binary ZIP, checksum sidecar, or ad-hoc binary attachment. [Build locally now](#build-from-source). Expect hardware-specific gaps; this is not a claim of broad device compatibility.
 
 ## Build locally now
 
@@ -59,12 +59,12 @@ PlayPane is **not OBS**: it does not record, stream, add overlays, or expose a v
 
 ### What is not established yet
 
-- The tested card advertises 1080p60 but delivered **25 FPS** in the observed run. Stable 60 FPS is not established.
+- The tested card advertised/requested 1080p near 60 FPS but delivered approximately **25 FPS** in the observed run. The cause, unique displayed-frame rate, stable 60 FPS support, and latency impact are not established.
 - End-to-end latency and any advantage over OBS have not been measured.
 - Automatic USB video recovery and delayed full-device reconnection passed on the tested hardware.
 - Audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery, output switching, and extended gameplay remain validation gaps.
 - Xbox and Nintendo Switch compatibility have not been verified.
-- There is no Developer ID signing, notarization, public release, or downloadable app. Local candidates are ad-hoc signed for development and may be blocked by Gatekeeper if redistributed.
+- Version 0.1.0 has no downloadable app or binary attachment. Developer ID signing, notarization, and clean-Mac binary distribution are a separate future milestone tracked in [Issue #8](https://github.com/blakee-marcus/PlayPane/issues/8), not requirements for this source-only release.
 
 ## Why this exists
 
@@ -76,7 +76,7 @@ The project is intentionally evidence-led. Capture cards negotiate their own for
 
 You need:
 
-- A Mac running macOS 14 or later. The current source target is Apple Silicon; Intel/universal distribution has not been exercised.
+- A Mac running macOS 14 or later. Local build and hardware verification are Apple Silicon/arm64 only; Intel and universal builds have not been exercised.
 - A console with HDMI output.
 - A USB Video Class (UVC) HDMI capture card with an HDMI input.
 - A USB connection with enough bandwidth for the mode your card actually delivers.
@@ -92,7 +92,7 @@ PlayPane does not use the built-in microphone as a fallback. Video and audio may
 
 ## Build from source
 
-There is no public binary to download yet. The supported path today is to build locally with Swift Package Manager and the included scripts.
+Version 0.1.0 is published as source only. Use the GitHub tag/source archive and build locally with Swift Package Manager and the included scripts.
 
 ### Requirements
 
@@ -117,7 +117,7 @@ For the Xcode path, open `PlayPane.xcodeproj` and run the shared `PlayPane` sche
 xcodebuild -project PlayPane.xcodeproj -scheme PlayPane -configuration Debug build
 ```
 
-The local packaging, installation instructions, signing limits, and publication gates are in [docs/RELEASE.md](docs/RELEASE.md). Local candidates are ad-hoc signed for development and are not public downloads.
+The source-release scope, local verification commands, and future binary-distribution boundary are in [docs/RELEASE.md](docs/RELEASE.md). Local app packaging remains a development and validation tool; its `.app`, binary ZIP, and checksum are not v0.1.0 release attachments.
 
 ## Compatibility and evidence
 
@@ -125,7 +125,7 @@ This table separates observed behavior from assumptions. “Not verified” is i
 
 | Source | Status | Evidence boundary |
 | --- | --- | --- |
-| PS5 gameplay video | **Exercised** | Real HDMI capture path; tested hardware delivered 25 FPS in the observed run |
+| PS5 gameplay video | **Exercised** | Real HDMI capture path on Apple Silicon/arm64; tested hardware delivered approximately 25 FPS in the observed run |
 | PS5 game audio | **Exercised** | Audible capture-card audio through the Mac output; extended hardware recovery and output-switch coverage remain pending |
 | macOS native fullscreen | **Exercised** | Real fullscreen transitions tested; long-session and multi-display coverage remain pending |
 | Same-port USB video reconnect | **Hardware-confirmed** | Video recovered automatically after unplug/replug on the tested hardware |
@@ -133,7 +133,7 @@ This table separates observed behavior from assumptions. “Not verified” is i
 | Audio-only interruption and output switching | **Not verified** | Production state/recovery checks pass; these physical paths remain validation gaps |
 | Xbox | **Not verified** | No compatibility result published |
 | Nintendo Switch | **Not verified** | No compatibility result published |
-| 60 FPS / low latency | **Not established** | Observed card advertised 1080p60 but delivered 25 FPS; no matched latency test yet |
+| 60 FPS / low latency | **Not established** | Observed card advertised/requested 1080p near 60 FPS but delivered approximately 25 FPS; cause, unique displayed FPS, and latency remain unestablished |
 
 Read the supporting evidence in [performance hardening](docs/PERFORMANCE_HARDENING.md), [game audio validation](docs/GAME_AUDIO_VALIDATION.md), [fullscreen validation](docs/FULLSCREEN_VALIDATION.md), and the [validation protocol](docs/VALIDATION.md).
 
@@ -145,8 +145,8 @@ The next useful milestones are:
 2. Run a matched PS5-through-PlayPane vs. OBS latency and frame-pacing test.
 3. Complete audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery, output-switching, and sustained-session checks.
 4. Verify additional capture cards and console sources instead of assuming compatibility.
-5. Establish a reproducible Developer ID signing, notarization, and clean-Mac first-launch path.
-6. Publish a release only when the evidence and distribution gates are ready.
+5. Complete the separate [Issue #8](https://github.com/blakee-marcus/PlayPane/issues/8) milestone for reproducible Developer ID signing, notarization, and clean-Mac first launch.
+6. Publish a binary distribution only when its evidence and distribution gates are ready.
 
 Progress and open questions live in [GitHub Issues](https://github.com/blakee-marcus/PlayPane/issues).
 

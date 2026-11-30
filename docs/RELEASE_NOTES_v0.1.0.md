@@ -1,6 +1,10 @@
 # PlayPane v0.1.0 pre-alpha
 
-PlayPane is a native macOS console-display experiment for viewing and monitoring a local HDMI capture-card feed. This pre-alpha candidate is intended for local evaluation on known hardware, not broad distribution.
+PlayPane is a native macOS console-display experiment for viewing and monitoring a local HDMI capture-card feed. Version 0.1.0 is a source-only pre-alpha release intended for local evaluation on known hardware, not broad binary distribution.
+
+## Release contents
+
+GitHub provides the `v0.1.0` tag and its standard source-code archives. This release does **not** include a `.app`, binary ZIP, checksum sidecar, ad-hoc binary, or other executable attachment. Build from source using the repository instructions.
 
 ## Confirmed on the tested hardware
 
@@ -13,19 +17,19 @@ PlayPane is a native macOS console-display experiment for viewing and monitoring
 
 ## Known limitation
 
-The tested capture card advertised/requested 1920×1080 near 60 FPS but delivered approximately 25 source-PTS/callback FPS. The cause is not established. This release does not claim stable 60 FPS, 60 unique displayed frames per second, low latency, or an improvement over OBS.
+The tested capture card advertised/requested 1920×1080 near 60 FPS but delivered approximately 25 source-PTS/callback FPS. The cause, unique displayed-frame rate, and latency impact are not established. This release does not claim stable 60 FPS, low latency, or an improvement over OBS.
 
 ## Validation gaps
 
-Audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery after interruption, output switching, extended gameplay, instrumented A/V synchronization, end-to-end latency, and a matched OBS comparison remain unverified. Xbox, Nintendo Switch, additional capture cards, and Intel/universal distribution are also unverified.
+Audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery after interruption, output switching, extended gameplay, instrumented A/V synchronization, end-to-end latency, and a matched OBS comparison remain unverified. Xbox, Nintendo Switch, and additional capture cards are also unverified. Local build and hardware verification cover Apple Silicon/arm64 on macOS 14 or later; Intel and universal builds remain unverified.
 
-## Installation and first launch
+## Build and first launch
 
-1. Verify the ZIP against `PlayPane-v0.1.0.zip.sha256`.
-2. Expand the ZIP and optionally move `PlayPane-v0.1.0.app` to `/Applications`.
-3. Open the app and answer camera and capture-audio permission prompts yourself when needed.
-4. Select the USB video source, connect, and use **Audio → Start Game Audio** for capture-card sound.
+1. Check out tag `v0.1.0` or download GitHub's standard source archive.
+2. Run `bash scripts/test.sh`.
+3. Build locally with `bash scripts/build-app.sh .build/local/PlayPane.app` and open that local build.
+4. Answer camera and capture-audio permission prompts yourself when needed, select the USB video source, and use **Audio → Start Game Audio** for capture-card sound.
 
-The app is ad-hoc signed, not Developer ID signed, and not notarized. A downloaded or redistributed copy may be blocked by quarantine/Gatekeeper or display an unidentified-developer warning. Do not strip quarantine or bypass security policy as part of installation. Rebuilt ad-hoc candidates may receive new privacy prompts. Only arm64 was verified for the local release artifact.
+Developer ID signing, notarization, Gatekeeper validation, and clean-Mac binary distribution are a separate milestone tracked in [Issue #8](https://github.com/blakee-marcus/PlayPane/issues/8). They are not gates for this source-only release because v0.1.0 publishes no binary.
 
 No recording, streaming, virtual camera, account system, or controller-remapping feature is included.
