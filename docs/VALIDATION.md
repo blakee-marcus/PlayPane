@@ -1,6 +1,17 @@
 # Capture and latency validation
 
-**Status:** protocol only. No PlayPane measurements have been collected yet.
+**Status:** partial hardware validation plus protocol. Real PS5 video, audible game audio, native fullscreen, automatic same-port USB recovery, and delayed full-device reconnection have been observed on the tested hardware. The observed delivery cadence was approximately 25 FPS despite an advertised/requested 1080p60 mode. No end-to-end latency measurement or matched OBS comparison has been completed.
+
+## v0.1.0 pre-alpha evidence summary
+
+| Classification | Result |
+| --- | --- |
+| **PASS on tested hardware** | Recognizable moving PS5 video; audible game audio; native fullscreen transitions; automatic same-port USB recovery; delayed full-device reconnection |
+| **Known limitation** | The tested card advertised/requested 1080p60 but delivered approximately 25 source-PTS/callback FPS. The cause, unique displayed-frame rate, stable 60 FPS support, and latency impact are not established. |
+| **Non-blocking validation gaps** | Audio-only interruption; enumerated-but-unusable return; PS5 rest/wake; macOS sleep/wake; fullscreen recovery after interruption; output switching; extended gameplay; instrumented A/V sync and end-to-end latency; matched OBS comparison |
+| **Distribution gates** | Developer ID signing, notarization, quarantine/Gatekeeper behavior, clean-Mac first launch, and Intel/universal architecture are unverified. The local artifact is arm64 and ad-hoc signed. |
+
+These results are scoped to the recorded Mac and MACROSILICON USB capture hardware in the supporting validation documents. They do not establish universal capture-card or console compatibility.
 
 ## Core question
 

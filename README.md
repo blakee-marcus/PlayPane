@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/status-pre--alpha-d97706" alt="Pre-alpha">
 </p>
 
-> **Pre-alpha:** real PS5 video, audio, and native fullscreen have been exercised on a Mac. There is no published release or download yet: [build locally now](#build-from-source), then [star the project](https://github.com/blakee-marcus/PlayPane/stargazers) or [watch updates](https://github.com/blakee-marcus/PlayPane/subscription) for the first signed release. Expect hardware-specific gaps and unfinished recovery paths.
+> **Pre-alpha:** real PS5 video, audio, native fullscreen, automatic same-port USB recovery, and delayed full-device reconnection have been exercised on the tested Mac and capture card. There is no published release or download yet: [build locally now](#build-from-source), then [star the project](https://github.com/blakee-marcus/PlayPane/stargazers) or [watch updates](https://github.com/blakee-marcus/PlayPane/subscription) for a future signed release. Expect hardware-specific gaps; this is not a claim of broad device compatibility.
 
 ## Build locally now
 
@@ -53,6 +53,7 @@ PlayPane is **not OBS**: it does not record, stream, add overlays, or expose a v
 - Game audio has been exercised through the Mac's selected output.
 - Native macOS fullscreen works with gameplay controls hidden when the view is healthy.
 - Same-port video unplug/replug recovery has been confirmed by a user.
+- Delayed full-device reconnection has been confirmed on the tested hardware.
 - Video and audio are discovered independently, with explicit device selection when hardware is ambiguous.
 - The app reports requested mode, active dimensions, cadence, jitter, gaps, and capture drops to make hardware behavior inspectable.
 
@@ -60,9 +61,10 @@ PlayPane is **not OBS**: it does not record, stream, add overlays, or expose a v
 
 - The tested card advertises 1080p60 but delivered **25 FPS** in the observed run. Stable 60 FPS is not established.
 - End-to-end latency and any advantage over OBS have not been measured.
-- Automatic audio recovery is covered by software checks; hardware acceptance is still pending.
+- Automatic USB video recovery and delayed full-device reconnection passed on the tested hardware.
+- Audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery, output switching, and extended gameplay remain validation gaps.
 - Xbox and Nintendo Switch compatibility have not been verified.
-- There is no Developer ID signing, notarization, public release, or downloadable app.
+- There is no Developer ID signing, notarization, public release, or downloadable app. Local candidates are ad-hoc signed for development and may be blocked by Gatekeeper if redistributed.
 
 ## Why this exists
 
@@ -115,7 +117,7 @@ For the Xcode path, open `PlayPane.xcodeproj` and run the shared `PlayPane` sche
 xcodebuild -project PlayPane.xcodeproj -scheme PlayPane -configuration Debug build
 ```
 
-The local packaging and release notes are in [docs/RELEASE.md](docs/RELEASE.md). Local candidates are ad-hoc signed for development and are not public downloads.
+The local packaging, installation instructions, signing limits, and publication gates are in [docs/RELEASE.md](docs/RELEASE.md). Local candidates are ad-hoc signed for development and are not public downloads.
 
 ## Compatibility and evidence
 
@@ -126,8 +128,9 @@ This table separates observed behavior from assumptions. “Not verified” is i
 | PS5 gameplay video | **Exercised** | Real HDMI capture path; tested hardware delivered 25 FPS in the observed run |
 | PS5 game audio | **Exercised** | Audible capture-card audio through the Mac output; extended hardware recovery and output-switch coverage remain pending |
 | macOS native fullscreen | **Exercised** | Real fullscreen transitions tested; long-session and multi-display coverage remain pending |
-| Same-port video reconnect | **User-confirmed** | Video recovered after unplug/replug on the same port |
-| Automatic audio recovery | **Software-verified** | Production state/recovery checks pass; physical hardware acceptance remains pending |
+| Same-port USB video reconnect | **Hardware-confirmed** | Video recovered automatically after unplug/replug on the tested hardware |
+| Delayed full-device reconnect | **Hardware-confirmed** | Recovery passed after the tested device returned after a delay |
+| Audio-only interruption and output switching | **Not verified** | Production state/recovery checks pass; these physical paths remain validation gaps |
 | Xbox | **Not verified** | No compatibility result published |
 | Nintendo Switch | **Not verified** | No compatibility result published |
 | 60 FPS / low latency | **Not established** | Observed card advertised 1080p60 but delivered 25 FPS; no matched latency test yet |
@@ -140,7 +143,7 @@ The next useful milestones are:
 
 1. Identify why the tested card delivers 25 FPS despite its 1080p60 advertisement.
 2. Run a matched PS5-through-PlayPane vs. OBS latency and frame-pacing test.
-3. Complete physical audio recovery, output-switching, and sustained-session checks.
+3. Complete audio-only interruption, enumerated-but-unusable return, PS5 rest/wake, macOS sleep/wake, fullscreen recovery, output-switching, and sustained-session checks.
 4. Verify additional capture cards and console sources instead of assuming compatibility.
 5. Establish a reproducible Developer ID signing, notarization, and clean-Mac first-launch path.
 6. Publish a release only when the evidence and distribution gates are ready.
