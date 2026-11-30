@@ -52,7 +52,7 @@ PlayPane is **not OBS**: it does not record, stream, add overlays, or expose a v
 - Live PS5 gameplay video has been exercised through a USB capture card.
 - Game audio has been exercised through the Mac's selected output.
 - Native macOS fullscreen works with gameplay controls hidden when the view is healthy.
-- Same-port video unplug/replug recovery has been confirmed by a user.
+- Same-port video unplug/replug recovery passed on Blake's tested hardware.
 - Delayed full-device reconnection has been confirmed on the tested hardware.
 - Video and audio are discovered independently, with explicit device selection when hardware is ambiguous.
 - The app reports requested mode, active dimensions, cadence, jitter, gaps, and capture drops to make hardware behavior inspectable.
@@ -83,7 +83,7 @@ You need:
 
 1. Connect the console HDMI output to the capture card's HDMI input.
 2. Connect the card to the Mac.
-3. On PS5, disable HDCP for gameplay capture: **Settings → System → HDMI → Enable HDCP**. HDCP-protected content, including many media apps, is not supported.
+3. On PS5, turn **Settings → System → HDMI → Enable HDCP** **Off** for gameplay capture. HDCP-protected content, including many media apps, is not supported.
 4. Grant camera access when macOS asks. Grant audio-input access only when PlayPane explains that it is needed for the capture card's audio.
 5. Select the USB video device and choose **Connect**.
 6. Use **Audio → Start Game Audio** for capture-card sound.
