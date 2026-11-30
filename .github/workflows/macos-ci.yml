@@ -1,0 +1,46 @@
+name: macOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Record toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Validate workflow and project metadata
+        run: |
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/macos-ci.yml")'
+          plutil -lint PlayPane.xcodeproj/project.pbxproj
+          swift package dump-package >/dev/null
+          git diff --check
+
+      - name: Run full regression harness and warnings-as-errors build
+        run: bash scripts/test.sh
+
+      - name: Run packaging contract checks
+        run: python3 Tests/packaging_test.py
+
+      - name: Build and verify local ad-hoc candidate
+        env:
+          APP_VERSION: 0.1.0
+          APP_BUILD: 1
+        run: |
+          bash scripts/build-app.sh .build/ci/PlayPane.app
+          bash scripts/verify-app.sh .build/ci/PlayPane.app
+          unzip -t .build/ci/PlayPane.zip
+          (cd .build/ci && shasum -a 256 -c PlayPane.zip.sha256)

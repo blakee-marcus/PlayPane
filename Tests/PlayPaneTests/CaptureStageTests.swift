@@ -2,6 +2,14 @@ import AppKit
 @preconcurrency import AVFoundation
 import SwiftUI
 
+private final class PassiveCaptureWorker: CaptureWorking {
+    let session = AVCaptureSession()
+    var onEvent: (@Sendable (CaptureWorker.Event) -> Void)?
+    func discover() {}
+    func start(id: String, generation: Int) {}
+    func stop() {}
+}
+
 @MainActor
 private func check(_ value: @autoclosure () -> Bool, _ message: String) {
     guard value() else { print("FAIL: \(message)"); exit(1) }
@@ -30,7 +38,10 @@ struct CaptureStageTests {
         presentation.controlsRequested = false
 
         _ = NSApplication.shared
-        let capture = CaptureCoordinator()
+        // Keep the mounted production coordinator deterministic: real AVFoundation
+        // discovery can complete during the redraw loop and change generation for
+        // a reason unrelated to control recomposition.
+        let capture = CaptureCoordinator(worker: PassiveCaptureWorker())
         let session = capture.session
         let preview = PreviewNSView(session: session)
         let layer = preview.preview
