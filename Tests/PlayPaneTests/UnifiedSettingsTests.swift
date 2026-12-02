@@ -113,12 +113,16 @@ struct UnifiedSettingsTests {
                       "Apply updates relevant active settings and dismisses")
         checkSettings(captureWorker.starts.count == startsBeforeApply + 1,
                       "capture-affecting Apply restarts capture exactly once")
+        checkSettings(audioBackend.starts.count == 1 && audioBackend.starts.last?.id == secondAudio.id,
+                      "Apply is one connection action that starts the explicit audio choice")
 
         settings.open(capture: capture, audio: audio)
         let startsBeforeNoOp = captureWorker.starts.count
         let audioStopsBeforeNoOp = audioBackend.stops
+        let audioStartsBeforeNoOp = audioBackend.starts.count
         checkSettings(settings.apply(capture: capture, audio: audio), "no-op Apply succeeds")
-        checkSettings(captureWorker.starts.count == startsBeforeNoOp && audioBackend.stops == audioStopsBeforeNoOp,
+        checkSettings(captureWorker.starts.count == startsBeforeNoOp && audioBackend.stops == audioStopsBeforeNoOp
+                      && audioBackend.starts.count == audioStartsBeforeNoOp,
                       "no-op Apply does not restart capture or audio")
 
         settings.open(capture: capture, audio: audio)

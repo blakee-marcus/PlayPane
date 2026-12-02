@@ -38,6 +38,8 @@ final class GameAudioCoordinator: ObservableObject {
     private var discoveryRequest = 0
     private var permissionRequest = 0
     private var permissionPending = false
+    private var connectionPending = false
+    private var connectionPermissionPending = false
     private var preferredInputID: String?
     private var preferredInputSignature: (name: String, modelID: String)?
     private var automaticRecoveryRequested = false
@@ -116,6 +118,18 @@ final class GameAudioCoordinator: ObservableObject {
         refresh()
     }
 
+    func requestConnection(following id: String?) {
+        connectionPending = true
+        if id != nil { connectionPermissionPending = true }
+        if model.videoID != id || discoveryRequest == 0 {
+            followVideo(id)
+        } else if model.selectedInputID != nil {
+            start()
+        } else if id != nil {
+            refresh()
+        }
+    }
+
     func refresh() {
         discoveryRequest += 1
         backend.discover(request: discoveryRequest)
@@ -173,6 +187,8 @@ final class GameAudioCoordinator: ObservableObject {
         case .authorized:
             if model.state == .permissionDenied || model.state == .permissionRequired { model.invalidate(to: .ready) }
             guard let generation = model.begin() else { return }
+            connectionPending = false
+            connectionPermissionPending = false
             retryTask?.cancel()
             retryTask = nil
             if recovering {
@@ -214,6 +230,8 @@ final class GameAudioCoordinator: ObservableObject {
     }
 
     func stop() {
+        connectionPending = false
+        connectionPermissionPending = false
         automaticRecoveryRequested = false
         recoveryVideoID = nil
         automaticRecoveryAttempts = 0
@@ -255,6 +273,12 @@ final class GameAudioCoordinator: ObservableObject {
                           let match = AudioEndpointMatcher.match(videoID: videoID, inputs: inputs) {
                     model.select(match, from: inputs)
                     if let input = inputs.first(where: { $0.id == match }) { remember(input) }
+                }
+            }
+            if connectionPending, model.selectedInputID != nil {
+                start()
+                if connectionPermissionPending, model.state == .permissionRequired {
+                    requestPermission()
                 }
             }
             if automaticReconnectionEnabled && automaticRecoveryRequested && canAttemptAutomaticRecovery {

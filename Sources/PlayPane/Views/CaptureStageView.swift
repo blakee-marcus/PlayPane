@@ -52,8 +52,13 @@ struct CaptureStageView: View {
                 ToolbarItem { Button("Connection Help", systemImage: "questionmark.circle") { presentation.showConnectionHelp = true } }
             }
         }
-        .task { coordinator.bootstrap() }
-        .onChange(of: coordinator.model.selectedID, initial: true) { _, id in audio.followVideo(id) }
+        .task {
+            audio.requestConnection(following: nil)
+            coordinator.bootstrap()
+        }
+        .onChange(of: coordinator.selectedID, initial: true) { _, id in
+            audio.requestConnection(following: id.isEmpty ? nil : id)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in audio.stop() }
         .sheet(isPresented: $audio.showHelp) { GameAudioHelpView(audio: audio) }
         .sheet(isPresented: $settings.isPresented) {
@@ -67,7 +72,7 @@ struct CaptureStageView: View {
                 Text("Frames indicate device output, not verified HDMI signal. Some cards produce black, blue, or no-signal images when HDMI is absent.").foregroundStyle(.secondary)
                 if !coordinator.frameDescription.isEmpty { Text(coordinator.frameDescription).font(.body.monospaced()) }
                 Text(coordinator.diagnostics).font(.caption.monospaced()).textSelection(.enabled)
-                Text("For capture-card audio, choose the audio input and start game audio in Settings. Microphone access is requested separately.").foregroundStyle(.secondary)
+                Text("PlayPane starts a uniquely matched capture-card audio input with video. If no unique match is available, choose the audio input in Settings and Apply again.").foregroundStyle(.secondary)
                 Button("Done") { presentation.showConnectionHelp = false }.keyboardShortcut(.defaultAction)
             }.padding(24).frame(width: 460)
         }
@@ -112,7 +117,10 @@ struct CaptureStageView: View {
     @ViewBuilder private var action: some View {
         switch coordinator.state {
         case .permissionRequired:
-            Button("Continue") { coordinator.requestPermission() }.buttonStyle(.borderedProminent)
+            Button("Continue") {
+                coordinator.requestPermission()
+                audio.requestPermission()
+            }.buttonStyle(.borderedProminent)
         case .permissionDenied:
             Button("Open System Settings") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") { NSWorkspace.shared.open(url) }
@@ -121,11 +129,19 @@ struct CaptureStageView: View {
         case .noDevice:
             Button("Scan Again") { coordinator.refresh() }
         case .ready:
-            Button("Connect") { coordinator.connect() }.buttonStyle(.borderedProminent)
+            Button("Connect") { connect() }.buttonStyle(.borderedProminent)
         case .failed, .disconnected, .noSignal:
-            Button("Reconnect") { coordinator.reconnect() }.disabled(coordinator.devices.isEmpty)
+            Button("Reconnect") {
+                audio.requestConnection(following: coordinator.selectedID.isEmpty ? nil : coordinator.selectedID)
+                coordinator.reconnect()
+            }.disabled(coordinator.devices.isEmpty)
             Button("Scan Again") { coordinator.refresh() }
         default: EmptyView()
         }
+    }
+
+    private func connect() {
+        audio.requestConnection(following: coordinator.selectedID.isEmpty ? nil : coordinator.selectedID)
+        coordinator.connect()
     }
 }

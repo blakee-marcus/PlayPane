@@ -12,9 +12,49 @@ private final class ControlledCaptureWorker: CaptureWorking {
     func stop() { stops += 1 }
 }
 
+private final class ControlledCameraPermission: @unchecked Sendable {
+    var status: AVAuthorizationStatus = .notDetermined
+    var requests = 0
+
+    func request(_ completion: @escaping @Sendable (Bool) -> Void) {
+        requests += 1
+        status = .authorized
+        completion(true)
+    }
+}
+
 @main
 struct CaptureRecoveryTests {
-    @MainActor static func main() {
+    @MainActor static func main() async throws {
+        let automaticWorker = ControlledCaptureWorker()
+        let automatic = CaptureCoordinator(worker: automaticWorker, authorizationStatus: { .authorized })
+        automatic.receive(.devices([CaptureDeviceInfo(id: "only-card", name: "Only Card")]))
+        precondition(automatic.selectedID == "only-card" && automaticWorker.starts.count == 1)
+        print("PASS: one eligible device automatically starts one video session")
+
+        let ambiguousWorker = ControlledCaptureWorker()
+        let ambiguous = CaptureCoordinator(worker: ambiguousWorker, authorizationStatus: { .authorized })
+        ambiguous.receive(.devices([
+            CaptureDeviceInfo(id: "first", name: "First Card"),
+            CaptureDeviceInfo(id: "second", name: "Second Card")
+        ]))
+        precondition(ambiguous.selectedID.isEmpty && ambiguousWorker.starts.isEmpty && ambiguous.state == .ready)
+        print("PASS: multiple eligible video devices require explicit selection")
+
+        let permissionWorker = ControlledCaptureWorker()
+        let cameraPermission = ControlledCameraPermission()
+        let permissionCapture = CaptureCoordinator(
+            worker: permissionWorker,
+            authorizationStatus: { cameraPermission.status },
+            requestAccess: cameraPermission.request
+        )
+        permissionCapture.receive(.devices([CaptureDeviceInfo(id: "permission-card", name: "Permission Card")]))
+        precondition(permissionCapture.state == .permissionRequired && permissionWorker.starts.isEmpty)
+        permissionCapture.requestPermission()
+        try await Task.sleep(for: .milliseconds(30))
+        precondition(cameraPermission.requests == 1 && permissionWorker.starts.count == 1
+                     && permissionCapture.state == .connecting("permission-card"))
+        print("PASS: camera approval resumes the pending automatic connection once")
         let worker = ControlledCaptureWorker()
         var permission: AVAuthorizationStatus = .authorized
         let c = CaptureCoordinator(worker: worker, authorizationStatus: { permission })

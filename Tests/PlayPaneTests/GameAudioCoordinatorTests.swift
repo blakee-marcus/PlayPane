@@ -285,6 +285,101 @@ struct GameAudioCoordinatorTests {
         try await settle()
         check(switched.model.selectedInputID == nil && switchedBackend.starts.count == startsBeforeDifferentVideo,
               "nil to a different video clears old audio recovery intent and never auto-starts")
+
+        let unifiedBackend = ControlledAudioCapture()
+        let unifiedPermissions = ControlledAudioPermissions()
+        unifiedPermissions.status = .authorized
+        let unified = GameAudioCoordinator(backend: unifiedBackend, permissions: unifiedPermissions)
+        unified.requestConnection(following: associatedVideoID)
+        unifiedBackend.onEvent?(.discovered(
+            request: unifiedBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(unifiedBackend.starts.count == 1 && unifiedBackend.starts.last?.id == original.id,
+              "pending unified connection starts uniquely matched delayed audio once")
+        unifiedBackend.onEvent?(.discovered(
+            request: unifiedBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(unifiedBackend.starts.count == 1, "duplicate discovery does not duplicate the unified audio session")
+        unified.stop()
+        let startsAfterUnifiedStop = unifiedBackend.starts.count
+        unifiedBackend.onEvent?(.hardwareChanged)
+        try await settle()
+        unifiedBackend.onEvent?(.discovered(
+            request: unifiedBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(unifiedBackend.starts.count == startsAfterUnifiedStop,
+              "intentional Stop cancels pending unified audio startup")
+        unified.setAutomaticReconnection(false)
+        unified.requestConnection(following: associatedVideoID)
+        check(unifiedBackend.starts.count == startsAfterUnifiedStop + 1,
+              "explicit unified connection still starts audio when automatic recovery is disabled")
+        let nonRecoveringGeneration = unifiedBackend.starts.last!.generation
+        unifiedBackend.onEvent?(.samples(generation: nonRecoveringGeneration, description: "48000 Hz"))
+        try await settle()
+        unifiedBackend.onEvent?(.hardwareChanged)
+        try await settle()
+        unifiedBackend.onEvent?(.discovered(
+            request: unifiedBackend.requests.last!,
+            inputs: [],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        unifiedBackend.onEvent?(.hardwareChanged)
+        try await settle()
+        unifiedBackend.onEvent?(.discovered(
+            request: unifiedBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(unifiedBackend.starts.count == startsAfterUnifiedStop + 1,
+              "disabled automatic reconnection never restarts returning audio")
+
+        let approvalBackend = ControlledAudioCapture()
+        let approvalPermissions = ControlledAudioPermissions()
+        let approval = GameAudioCoordinator(backend: approvalBackend, permissions: approvalPermissions)
+        approval.requestConnection(following: associatedVideoID)
+        approvalBackend.onEvent?(.discovered(
+            request: approvalBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(approval.model.state == .permissionRequired && approvalBackend.starts.isEmpty,
+              "pending unified audio connection waits in an actionable permission state")
+        approval.requestPermission()
+        approvalPermissions.status = .authorized
+        approvalPermissions.completion?(true)
+        try await settle()
+        check(approvalBackend.starts.count == 1,
+              "microphone approval resumes the pending unified connection once")
+
+        let explicitBackend = ControlledAudioCapture()
+        let explicitPermissions = ControlledAudioPermissions()
+        explicitPermissions.status = .authorized
+        let explicit = GameAudioCoordinator(backend: explicitBackend, permissions: explicitPermissions)
+        explicit.requestConnection(following: "unknown-video")
+        explicitBackend.onEvent?(.discovered(
+            request: explicitBackend.requests.last!,
+            inputs: [duplicateA, duplicateB],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(explicitBackend.starts.isEmpty && explicit.model.selectedInputID == nil,
+              "ambiguous audio discovery never auto-starts an unrelated endpoint")
+        explicit.selectInput(duplicateB.id)
+        explicit.requestConnection(following: "unknown-video")
+        check(explicitBackend.starts.count == 1 && explicitBackend.starts.last?.id == duplicateB.id,
+              "valid explicit audio choice outranks automatic matching")
     }
 
     static func waitForRequests(_ expected: Int, in backend: ControlledAudioCapture) async throws {

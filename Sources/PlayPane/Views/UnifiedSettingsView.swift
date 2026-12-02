@@ -66,9 +66,10 @@ final class UnifiedSettingsController: ObservableObject {
         }
 
         if let inputID = draft.audioInputID, inputID != audio.model.selectedInputID {
-            let wasActive = audio.isActive
             audio.selectInput(inputID)
-            if wasActive { audio.start() }
+        }
+        if !capture.selectedID.isEmpty {
+            audio.requestConnection(following: capture.selectedID)
         }
 
         validationMessage = nil
@@ -146,9 +147,6 @@ struct UnifiedSettingsView: View {
                     HStack {
                         if audio.model.state == .permissionRequired {
                             Button("Allow Capture Audio…") { audio.requestPermission() }
-                        } else {
-                            Button("Start Game Audio") { audio.start() }
-                                .disabled(audio.model.selectedInputID == nil || audio.isActive)
                         }
                         Button("Stop Audio") { audio.stop() }.disabled(!audio.isActive)
                         Button("Scan Audio Inputs") { audio.refresh() }

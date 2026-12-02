@@ -45,13 +45,18 @@ final class CaptureCoordinator: ObservableObject {
     private var requestedModeIDs: Set<String> = []
     private let worker: any CaptureWorking
     private let authorizationStatus: () -> AVAuthorizationStatus
+    private let requestAccess: (@escaping @Sendable (Bool) -> Void) -> Void
     var state: CaptureState { model.state }
     var session: AVCaptureSession { worker.session }
 
     init(worker: any CaptureWorking = CaptureWorker(),
-         authorizationStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .video) }) {
+         authorizationStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .video) },
+         requestAccess: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = {
+             AVCaptureDevice.requestAccess(for: .video, completionHandler: $0)
+         }) {
         self.worker = worker
         self.authorizationStatus = authorizationStatus
+        self.requestAccess = requestAccess
         worker.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.receive(event) }
         }
@@ -72,6 +77,7 @@ final class CaptureCoordinator: ObservableObject {
         switch authorizationStatus() {
         case .notDetermined:
             model.reset(to: .permissionRequired)
+            requestPermission()
         case .denied, .restricted:
             model.reset(to: .permissionDenied)
             worker.stop()
@@ -159,13 +165,13 @@ final class CaptureCoordinator: ObservableObject {
     func requestPermission() {
         guard !permissionRequestPending else { return }
         permissionRequestPending = true
-        AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+        requestAccess { [weak self] granted in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.permissionRequestPending = false
                 if granted {
                     self.model.reset(to: .ready)
-                    self.refresh()
+                    self.connect()
                 } else {
                     self.model.reset(to: .permissionDenied)
                 }
@@ -205,7 +211,13 @@ final class CaptureCoordinator: ObservableObject {
                 connect()
                 return
             }
-            if requestedID == nil && !found.contains(where: { $0.id == selectedID }) { selectedID = found.first?.id ?? "" }
+            if requestedID == nil && !found.contains(where: { $0.id == selectedID }) {
+                selectedID = found.count == 1 ? found[0].id : ""
+                if !selectedID.isEmpty {
+                    connect(to: selectedID)
+                    return
+                }
+            }
             if !selectedID.isEmpty, found.contains(where: { $0.id == selectedID }) { requestModes(for: selectedID) }
             if model.selectedID == nil {
                 switch authorizationStatus() {
