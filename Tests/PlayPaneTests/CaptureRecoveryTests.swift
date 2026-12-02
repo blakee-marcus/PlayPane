@@ -4,10 +4,11 @@ import Foundation
 private final class ControlledCaptureWorker: CaptureWorking {
     let session = AVCaptureSession()
     var onEvent: (@Sendable (CaptureWorker.Event) -> Void)?
-    var starts: [(String, Int)] = []
+    var starts: [(String, String?, Int)] = []
     var stops = 0
     func discover() {}
-    func start(id: String, generation: Int) { starts.append((id, generation)) }
+    func requestModes(id: String) {}
+    func start(id: String, modeDescriptorID: String?, generation: Int) { starts.append((id, modeDescriptorID, generation)) }
     func stop() { stops += 1 }
 }
 
@@ -21,6 +22,16 @@ struct CaptureRecoveryTests {
         c.connect(to: "usb")
         let first = c.model.generation
         c.receive(.frame(first, "test frame"))
+        let explicitDescriptor = "1920x1080:exact"
+        c.selectCaptureMode(explicitDescriptor)
+        let explicitGeneration = c.model.generation
+        precondition(explicitGeneration == first + 1
+                     && worker.starts.count == 2
+                     && worker.starts.last?.1 == explicitDescriptor)
+        c.receive(.frame(first, "obsolete after mode change"))
+        precondition(c.state == .connecting("usb"))
+        print("PASS: explicit mode selection restarts video once and rejects the previous generation")
+        c.receive(.frame(explicitGeneration, "selected mode frame"))
         c.receive(.devices([]))
         precondition(c.state == .disconnected && worker.stops == 1 && c.selectedID == "usb")
         print("PASS: unplug stops capture and preserves the explicitly selected card")
@@ -28,14 +39,15 @@ struct CaptureRecoveryTests {
         precondition(c.state == .disconnected)
         print("PASS: unplug rejects queued video frames")
         c.receive(.devices([CaptureDeviceInfo(id: "other", name: "Other card")]))
-        precondition(worker.starts.count == 1 && c.selectedID == "usb")
+        precondition(worker.starts.count == 2 && c.selectedID == "usb")
         print("PASS: another USB camera never replaces a disconnected console")
         c.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
-        precondition(worker.starts.count == 2 && c.state == .connecting("usb"))
+        precondition(worker.starts.count == 3 && c.state == .connecting("usb")
+                     && worker.starts.last?.1 == explicitDescriptor)
         let second = c.model.generation
         c.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
-        precondition(worker.starts.count == 2 && second != first)
-        print("PASS: same-card replug reconnects once with a new generation")
+        precondition(worker.starts.count == 3 && second != explicitGeneration)
+        print("PASS: same-card replug reconnects once and retains the advertised session-only choice")
         c.receive(.failure(first, "obsolete"))
         precondition(c.state == .connecting("usb"))
         print("PASS: previous-generation errors cannot stop recovered video")
@@ -43,12 +55,12 @@ struct CaptureRecoveryTests {
         c.receive(.devices([]))
         precondition(c.state == .disconnected)
         c.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
-        precondition(worker.starts.count == 3)
+        precondition(worker.starts.count == 4)
         print("PASS: runtime error before unplug notification preserves recovery intent")
         c.receive(.devices([]))
         permission = .denied
         c.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
-        precondition(worker.starts.count == 3 && c.state == .permissionDenied)
+        precondition(worker.starts.count == 4 && c.state == .permissionDenied)
         print("PASS: reconnect checks permission without requesting or bypassing it")
         permission = .authorized
         c.reconnect()
@@ -69,5 +81,35 @@ struct CaptureRecoveryTests {
         c.reconnect()
         precondition(worker.starts.count == beforeRetries + 4)
         print("PASS: explicit reconnect resets the retry budget")
+
+        let staleWorker = ControlledCaptureWorker()
+        let stale = CaptureCoordinator(worker: staleWorker, authorizationStatus: { .authorized })
+        let exact = VideoMode(
+            width: 1280,
+            height: 720,
+            minFPS: 60_000.0 / 1_001.0,
+            maxFPS: 60_000.0 / 1_001.0,
+            mediaSubtype: 0x32767579,
+            minFrameDuration: CMTime(value: 1_001, timescale: 60_000),
+            maxFrameDuration: CMTime(value: 1_001, timescale: 60_000)
+        )
+        stale.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
+        stale.connect(to: "usb")
+        stale.receive(.modes("usb", [exact]))
+        stale.selectCaptureMode(exact.descriptorID)
+        precondition(stale.captureModeDetails.contains("1001/60000@0#1"))
+        stale.receive(.modes("usb", []))
+        guard case .failed(let reason) = stale.state else {
+            preconditionFailure("stale explicit mode must fail visibly")
+        }
+        precondition(reason.contains("no longer advertised") && staleWorker.stops == 1)
+        let startsBeforeDiscovery = staleWorker.starts.count
+        stale.receive(.devices([CaptureDeviceInfo(id: "usb", name: "Card")]))
+        precondition(staleWorker.starts.count == startsBeforeDiscovery)
+        stale.selectCaptureMode(nil)
+        precondition(staleWorker.starts.count == startsBeforeDiscovery + 1
+                     && staleWorker.starts.last?.1 == nil
+                     && stale.state == .connecting("usb"))
+        print("PASS: stale explicit mode fails visibly until a new choice restores capture")
     }
 }

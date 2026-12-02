@@ -38,8 +38,27 @@ struct VideoMode: Sendable {
             + "duration \(Self.exactTime(minFrameDuration))…\(Self.exactTime(maxFrameDuration)) s"
     }
 
+    var menuLabel: String {
+        let rate = minFPS == maxFPS
+            ? String(format: "%.2f fps", maxFPS)
+            : String(format: "%.2f–%.2f fps", minFPS, maxFPS)
+        return "\(width) × \(height) · \(rate) · \(Self.conciseFourCC(mediaSubtype))"
+    }
+
+    static func selectableModes(from modes: [VideoMode]) -> [VideoMode] {
+        var seen = Set<String>()
+        return modes.filter { seen.insert($0.descriptorID).inserted }
+    }
+
     private static func exactTime(_ time: CMTime) -> String {
         "\(time.value)/\(time.timescale)@\(time.epoch)#\(time.flags.rawValue)"
+    }
+
+    private static func conciseFourCC(_ value: UInt32) -> String {
+        let bytes = [UInt8((value >> 24) & 0xff), UInt8((value >> 16) & 0xff), UInt8((value >> 8) & 0xff), UInt8(value & 0xff)]
+        return bytes.allSatisfy { (32...126).contains($0) }
+            ? String(bytes: bytes, encoding: .ascii)!
+            : "0x\(String(format: "%08X", value))"
     }
 
     private static func fourCC(_ value: UInt32) -> String {

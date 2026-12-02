@@ -14,6 +14,7 @@ struct CaptureStageView: View {
     @ObservedObject var coordinator: CaptureCoordinator
     @ObservedObject var audio: GameAudioCoordinator
     @ObservedObject var presentation: CaptureStagePresentation
+    @ObservedObject var settings: UnifiedSettingsController
 
     var body: some View {
         ZStack {
@@ -38,25 +39,16 @@ struct CaptureStageView: View {
             }
         }
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    settings.open(capture: coordinator, audio: audio)
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("Settings")
+                .help("Capture Settings")
+            }
             if presentation.controlsVisible(isPlaying: coordinator.state.isPlaying, audioNeedsAttention: audio.needsAttention) {
-                ToolbarItem {
-                    Picker("Capture device", selection: Binding(get: { coordinator.selectedID }, set: { coordinator.connect(to: $0) })) {
-                        if coordinator.devices.isEmpty { Text("No capture device").tag("") }
-                        ForEach(coordinator.devices) { device in Text(device.name).tag(device.id) }
-                    }
-                    .disabled(coordinator.devices.isEmpty)
-                    .help("Choose an external USB video capture device")
-                }
-                ToolbarItem {
-                    Button { audio.showHelp = true } label: {
-                        HStack {
-                            Image(systemName: audio.needsAttention ? "exclamationmark.triangle" : (audio.model.isMuted ? "speaker.slash" : "speaker.wave.2"))
-                            if audio.needsAttention { Text("Audio needs attention").font(.caption) }
-                        }
-                    }
-                    .accessibilityLabel("Audio: \(audio.statusText)")
-                    .help(audio.statusText)
-                }
                 ToolbarItem { Button("Connection Help", systemImage: "questionmark.circle") { presentation.showConnectionHelp = true } }
             }
         }
@@ -64,15 +56,18 @@ struct CaptureStageView: View {
         .onChange(of: coordinator.model.selectedID, initial: true) { _, id in audio.followVideo(id) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in audio.stop() }
         .sheet(isPresented: $audio.showHelp) { GameAudioHelpView(audio: audio) }
+        .sheet(isPresented: $settings.isPresented) {
+            UnifiedSettingsView(settings: settings, capture: coordinator, audio: audio)
+        }
         .sheet(isPresented: $presentation.showConnectionHelp) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Connect your console").font(.title2)
-                Text("Connect PS5 HDMI output to the capture card's HDMI input, then connect USB to the Mac. Select the USB capture device from the Device menu.")
+                Text("Connect PS5 HDMI output to the capture card's HDMI input, then connect USB to the Mac. Select the USB capture device in Settings.")
                 Text("For blocked gameplay capture, check PS5 Settings → System → HDMI → Enable HDCP. Protected media may not be capturable.")
                 Text("Frames indicate device output, not verified HDMI signal. Some cards produce black, blue, or no-signal images when HDMI is absent.").foregroundStyle(.secondary)
                 if !coordinator.frameDescription.isEmpty { Text(coordinator.frameDescription).font(.body.monospaced()) }
                 Text(coordinator.diagnostics).font(.caption.monospaced()).textSelection(.enabled)
-                Text("For capture-card audio, use Audio → Start Game Audio. Microphone access is requested separately.").foregroundStyle(.secondary)
+                Text("For capture-card audio, choose the audio input and start game audio in Settings. Microphone access is requested separately.").foregroundStyle(.secondary)
                 Button("Done") { presentation.showConnectionHelp = false }.keyboardShortcut(.defaultAction)
             }.padding(24).frame(width: 460)
         }
@@ -109,7 +104,7 @@ struct CaptureStageView: View {
         case .connecting: "Waiting for the selected device to deliver video frames."
         case .playing: ""
         case .noSignal: "Check HDMI, console power, and USB connections. The device has not delivered a recent frame."
-        case .disconnected: "Reconnect the same USB capture device to resume automatically. If its identity changes after moving ports, select it from the Device menu."
+        case .disconnected: "Reconnect the same USB capture device to resume automatically. If its identity changes after moving ports, select it in Settings."
         case .failed(let reason): reason
         }
     }

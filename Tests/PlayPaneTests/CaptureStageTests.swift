@@ -6,7 +6,8 @@ private final class PassiveCaptureWorker: CaptureWorking {
     let session = AVCaptureSession()
     var onEvent: (@Sendable (CaptureWorker.Event) -> Void)?
     func discover() {}
-    func start(id: String, generation: Int) {}
+    func requestModes(id: String) {}
+    func start(id: String, modeDescriptorID: String?, generation: Int) {}
     func stop() {}
 }
 
@@ -57,7 +58,13 @@ struct CaptureStageTests {
         // Mount the real SwiftUI stage with production owners, but do not open any
         // capture input or request OS permission. Real fullscreen is tested in-app.
         let audio = GameAudioCoordinator()
-        let host = NSHostingView(rootView: CaptureStageView(coordinator: capture, audio: audio, presentation: presentation))
+        let settings = UnifiedSettingsController()
+        let host = NSHostingView(rootView: CaptureStageView(
+            coordinator: capture,
+            audio: audio,
+            presentation: presentation,
+            settings: settings
+        ))
         host.setFrameSize(CGSize(width: 960, height: 600))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -70,7 +77,12 @@ struct CaptureStageTests {
         let audioGeneration = audio.model.generation
         for index in 1...3 {
             presentation.controlsRequested.toggle()
-            host.rootView = CaptureStageView(coordinator: capture, audio: audio, presentation: presentation)
+            host.rootView = CaptureStageView(
+                coordinator: capture,
+                audio: audio,
+                presentation: presentation,
+                settings: settings
+            )
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(30))
             check(findPreview(in: host) === mounted && mounted.preview.session === session,

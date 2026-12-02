@@ -31,6 +31,7 @@ final class GameAudioCoordinator: ObservableObject {
     @Published private(set) var inputs: [AudioInputInfo] = []
     @Published private(set) var outputName = "System Default"
     @Published private(set) var sampleDescription = ""
+    @Published private(set) var automaticReconnectionEnabled = true
     @Published var showHelp = false
     private let backend: any GameAudioCapturing
     private let permissions: any GameAudioPermissions
@@ -141,6 +142,21 @@ final class GameAudioCoordinator: ObservableObject {
         }
     }
 
+    func setAutomaticReconnection(_ enabled: Bool) {
+        guard automaticReconnectionEnabled != enabled else { return }
+        automaticReconnectionEnabled = enabled
+        if !enabled {
+            automaticRecoveryRequested = false
+            recoveryVideoID = nil
+            automaticRecoveryAttempts = 0
+            retryTask?.cancel()
+            retryTask = nil
+        } else if isActive {
+            automaticRecoveryRequested = true
+            recoveryVideoID = model.videoID
+        }
+    }
+
     func start() { start(recovering: false) }
 
     private func start(recovering: Bool) {
@@ -161,9 +177,13 @@ final class GameAudioCoordinator: ObservableObject {
             retryTask = nil
             if recovering {
                 automaticRecoveryAttempts += 1
-            } else {
+            } else if automaticReconnectionEnabled {
                 automaticRecoveryRequested = true
                 recoveryVideoID = model.videoID
+                automaticRecoveryAttempts = 0
+            } else {
+                automaticRecoveryRequested = false
+                recoveryVideoID = nil
                 automaticRecoveryAttempts = 0
             }
             sampleDescription = ""
@@ -237,7 +257,7 @@ final class GameAudioCoordinator: ObservableObject {
                     if let input = inputs.first(where: { $0.id == match }) { remember(input) }
                 }
             }
-            if automaticRecoveryRequested && canAttemptAutomaticRecovery {
+            if automaticReconnectionEnabled && automaticRecoveryRequested && canAttemptAutomaticRecovery {
                 if automaticRecoveryAttempts < maximumAutomaticRecoveryAttempts {
                     start(recovering: true)
                 } else {
@@ -253,14 +273,14 @@ final class GameAudioCoordinator: ObservableObject {
             if sampleDescription != description { sampleDescription = description }
         case .failed(let generation, let message):
             guard generation == model.generation else { return }
-            if automaticRecoveryRequested && automaticRecoveryAttempts >= maximumAutomaticRecoveryAttempts {
+            if automaticReconnectionEnabled && automaticRecoveryRequested && automaticRecoveryAttempts >= maximumAutomaticRecoveryAttempts {
                 model.invalidate(to: .failed("Automatic audio recovery stopped after 3 attempts. Check the capture card or USB hub, then start game audio again."))
             } else {
                 model.invalidate(to: .failed(message))
             }
             sampleDescription = ""
             backend.stop()
-            if automaticRecoveryRequested && automaticRecoveryAttempts < maximumAutomaticRecoveryAttempts {
+            if automaticReconnectionEnabled && automaticRecoveryRequested && automaticRecoveryAttempts < maximumAutomaticRecoveryAttempts {
                 scheduleAutomaticRetry()
             }
         case .hardwareChanged: refresh()
@@ -279,7 +299,8 @@ final class GameAudioCoordinator: ObservableObject {
         let delay = automaticRetryDelay
         retryTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, self.automaticRecoveryRequested else { return }
+            guard !Task.isCancelled, let self, self.automaticReconnectionEnabled,
+                  self.automaticRecoveryRequested else { return }
             self.retryTask = nil
             self.refresh()
         }

@@ -89,6 +89,9 @@ struct CaptureNegotiationTests {
         print("PASS: duplicate-looking modes retain distinct native subtype identity")
         precondition(uyvy.descriptorID != roundedLookalike.descriptorID)
         print("PASS: descriptor identity does not collapse rates that round to the same display FPS")
+        precondition(CaptureWorker.resolvedModeIndex(descriptorID: nv12.descriptorID, in: [uyvy, nv12]) == 1)
+        precondition(CaptureWorker.resolvedModeIndex(descriptorID: "stale", in: [uyvy, nv12]) == nil)
+        print("PASS: explicit descriptors resolve only exact freshly advertised native modes")
 
         let requested = CaptureWorker.requestedDuration(for: uyvy)
         precondition(requested.value == duration.value && requested.timescale == duration.timescale)
@@ -157,6 +160,46 @@ struct CaptureNegotiationTests {
         precondition(cadence.summary.contains("DISCREPANCY: delivered source PTS cadence differs from pre-start requested cadence")
                      && cadence.summary.contains("not display FPS"))
         print("PASS: stable delivered source cadence exposes 25-vs-60 mismatch without treating warmup as failure")
+
+        let testedDuration = CMTime(value: 1_000_000, timescale: 60_000_240)
+        let testedCardMode = VideoMode(
+            width: 1920,
+            height: 1080,
+            minFPS: 60.000240000960005,
+            maxFPS: 60.000240000960005,
+            mediaSubtype: fourCC("420v"),
+            minFrameDuration: testedDuration,
+            maxFrameDuration: testedDuration
+        )
+        var testedCard = CaptureNegotiationDiagnostics(
+            advertised: testedCardMode,
+            requestedDuration: testedDuration
+        )
+        testedCard.negotiated = CaptureNegotiatedReadback(
+            format: testedCardMode.nativeFormat,
+            deviceMinDuration: CMTime(value: 1_000_000, timescale: 25_000_000),
+            deviceMaxDuration: CMTime(value: 1_000_000, timescale: 25_000_000),
+            connections: [CaptureConnectionDurationReadback(
+                endpoint: "diagnostic video output",
+                minSupported: true,
+                minDuration: testedDuration,
+                maxSupported: true,
+                maxDuration: testedDuration
+            )],
+            unavailableEndpoints: ["preview layer connection: unavailable to capture worker"]
+        )
+        testedCard.delivered = testedCardMode.nativeFormat
+        testedCard.deliveredSourceFPS = 24.97
+        testedCard.deliveredSourceIntervals = 1_329
+        let testedCardReport = testedCard.summary
+        precondition(testedCardReport.contains("duration 1000000/60000240@0#1")
+                     && testedCardReport.contains("device duration 1000000/25000000@0#1…1000000/25000000@0#1")
+                     && testedCardReport.contains("diagnostic video output: min 1000000/60000240@0#1, max 1000000/60000240@0#1")
+                     && testedCardReport.contains("preview layer connection: unavailable to capture worker")
+                     && testedCardReport.contains("source PTS cadence 24.97 fps from 1329 source intervals; not display FPS")
+                     && testedCardReport.contains("DISCREPANCY: negotiated device minimum duration differs from pre-start request")
+                     && testedCardReport.contains("DISCREPANCY: delivered source PTS cadence differs from pre-start requested cadence"))
+        print("PASS: tested-card diagnostics preserve requested 60.00024 FPS versus delivered 24.97 source cadence")
 
         var nativeDefaultCadence = CaptureNegotiationDiagnostics(advertised: nil, requestedDuration: nil)
         nativeDefaultCadence.negotiated = CaptureNegotiatedReadback(

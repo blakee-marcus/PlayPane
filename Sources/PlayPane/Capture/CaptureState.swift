@@ -37,6 +37,13 @@ struct CaptureModel: Sendable {
         return generation
     }
 
+    mutating func restart(to id: String) -> Int {
+        generation += 1
+        selectedID = id
+        state = .connecting(id)
+        return generation
+    }
+
     mutating func stalled(generation: Int) {
         guard generation == self.generation, let id = selectedID else { return }
         state = .noSignal(id)

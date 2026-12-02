@@ -12,7 +12,8 @@ protocol CaptureWorking: AnyObject {
     var session: AVCaptureSession { get }
     var onEvent: (@Sendable (CaptureWorker.Event) -> Void)? { get set }
     func discover()
-    func start(id: String, generation: Int)
+    func requestModes(id: String)
+    func start(id: String, modeDescriptorID: String?, generation: Int)
     func stop()
 }
 
@@ -30,12 +31,18 @@ final class CaptureCoordinator: ObservableObject {
     @Published private(set) var model = CaptureModel()
     @Published private(set) var devices: [CaptureDeviceInfo] = []
     @Published private(set) var selectedID = ""
+    @Published private(set) var availableModes: [VideoMode] = []
+    @Published private(set) var discoveredModes: [String: [VideoMode]] = [:]
+    @Published private(set) var selectedModeDescriptorID: String?
     @Published private(set) var frameDescription = ""
     @Published private(set) var diagnostics = "No capture measurements yet."
+    @Published private(set) var automaticReconnectionEnabled = true
     private var requestedID: String?
     private var automaticRetries = 0
     private var permissionRequestPending = false
     private var bootstrapped = false
+    private var requiresModeChoice = false
+    private var requestedModeIDs: Set<String> = []
     private let worker: any CaptureWorking
     private let authorizationStatus: () -> AVAuthorizationStatus
     var state: CaptureState { model.state }
@@ -79,10 +86,74 @@ final class CaptureCoordinator: ObservableObject {
             guard generation != oldGeneration else { return }
             frameDescription = ""
             diagnostics = "Waiting for capture measurements…"
-            worker.start(id: selectedID, generation: generation)
+            requestModes(for: selectedID)
+            worker.start(id: selectedID, modeDescriptorID: selectedModeDescriptorID, generation: generation)
         @unknown default:
             model.reset(to: .failed("Unknown camera authorization state."))
         }
+    }
+
+    func selectCaptureMode(_ descriptorID: String?) {
+        guard descriptorID != selectedModeDescriptorID else { return }
+        selectedModeDescriptorID = descriptorID
+        requiresModeChoice = false
+        automaticRetries = 0
+        guard !selectedID.isEmpty, devices.contains(where: { $0.id == selectedID }) else { return }
+        let generation = model.restart(to: selectedID)
+        frameDescription = ""
+        diagnostics = "Waiting for capture measurements…"
+        worker.start(id: selectedID, modeDescriptorID: descriptorID, generation: generation)
+    }
+
+    func requestModes(for deviceID: String) {
+        guard !deviceID.isEmpty, !requestedModeIDs.contains(deviceID) else { return }
+        requestedModeIDs.insert(deviceID)
+        worker.requestModes(id: deviceID)
+    }
+
+    func modes(for deviceID: String) -> [VideoMode] {
+        discoveredModes[deviceID] ?? []
+    }
+
+    func setAutomaticReconnection(_ enabled: Bool) {
+        automaticReconnectionEnabled = enabled
+        if !enabled { automaticRetries = 0 }
+    }
+
+    func applyConfiguration(deviceID: String, modeDescriptorID: String?) -> String? {
+        guard !deviceID.isEmpty else { return nil }
+        guard devices.contains(where: { $0.id == deviceID }) else {
+            return "The selected capture device is no longer connected."
+        }
+        if let modeDescriptorID,
+           !modes(for: deviceID).contains(where: { $0.descriptorID == modeDescriptorID }) {
+            return "The selected capture mode is no longer advertised."
+        }
+
+        let deviceChanged = selectedID != deviceID
+        let modeChanged = selectedModeDescriptorID != modeDescriptorID
+        guard deviceChanged || modeChanged else { return nil }
+
+        selectedID = deviceID
+        requestedID = deviceID
+        selectedModeDescriptorID = modeDescriptorID
+        requiresModeChoice = false
+        automaticRetries = 0
+        requestModes(for: deviceID)
+        if deviceChanged {
+            connect(to: deviceID)
+        } else {
+            let generation = model.restart(to: deviceID)
+            frameDescription = ""
+            diagnostics = "Waiting for capture measurements…"
+            worker.start(id: deviceID, modeDescriptorID: modeDescriptorID, generation: generation)
+        }
+        return nil
+    }
+
+    var captureModeDetails: String {
+        guard !availableModes.isEmpty else { return "Advertised capture modes: unavailable." }
+        return "Advertised capture modes:\n" + availableModes.map { $0.descriptor }.joined(separator: "\n")
     }
 
     func requestPermission() {
@@ -111,6 +182,7 @@ final class CaptureCoordinator: ObservableObject {
     func receive(_ event: CaptureWorker.Event) {
         switch event {
         case .devices(let found):
+            requestedModeIDs.formIntersection(Set(found.map(\.id)))
             if devices != found { devices = found }
             if let requestedID, !found.contains(where: { $0.id == requestedID }) {
                 if model.state != .disconnected {
@@ -121,24 +193,42 @@ final class CaptureCoordinator: ObservableObject {
                 }
                 return
             }
-            if model.state == .disconnected, let requestedID {
+            if model.state == .disconnected, automaticReconnectionEnabled, let requestedID {
                 selectedID = requestedID
                 connect()
                 return
             }
             if case .failed = model.state, let requestedID {
-                guard automaticRetries < 3 else { return }
+                guard automaticReconnectionEnabled, !requiresModeChoice, automaticRetries < 3 else { return }
                 automaticRetries += 1
                 selectedID = requestedID
                 connect()
                 return
             }
             if requestedID == nil && !found.contains(where: { $0.id == selectedID }) { selectedID = found.first?.id ?? "" }
+            if !selectedID.isEmpty, found.contains(where: { $0.id == selectedID }) { requestModes(for: selectedID) }
             if model.selectedID == nil {
                 switch authorizationStatus() {
                 case .denied, .restricted: model.reset(to: .permissionDenied)
                 case .notDetermined: model.reset(to: found.isEmpty ? .noDevice : .permissionRequired)
                 default: model.reset(to: found.isEmpty ? .noDevice : .ready)
+                }
+            }
+        case .modes(let deviceID, let modes):
+            let newModes = VideoMode.selectableModes(from: modes)
+            let newIDs = newModes.map(\.descriptorID)
+            if discoveredModes[deviceID]?.map(\.descriptorID) != newIDs {
+                discoveredModes[deviceID] = newModes
+            }
+            guard deviceID == selectedID else { return }
+            if availableModes.map(\.descriptorID) != newIDs {
+                availableModes = newModes
+                if let descriptorID = selectedModeDescriptorID,
+                   !newModes.contains(where: { $0.descriptorID == descriptorID }) {
+                    requiresModeChoice = true
+                    model.reset(to: .failed("The selected capture mode is no longer advertised. Choose Automatic or another mode in Settings."))
+                    frameDescription = ""
+                    worker.stop()
                 }
             }
         case .frame(let generation, let description):
@@ -153,6 +243,12 @@ final class CaptureCoordinator: ObservableObject {
         case .diagnostics(let generation, let summary):
             guard generation == model.generation else { return }
             diagnostics = summary
+        case .modeUnavailable(let generation, let message):
+            guard generation == model.generation else { return }
+            requiresModeChoice = true
+            model.reset(to: .failed(message))
+            frameDescription = ""
+            worker.stop()
         case .failure(let generation, let message):
             guard generation == model.generation else { return }
             model.reset(to: .failed(message))
@@ -167,10 +263,19 @@ final class CaptureCoordinator: ObservableObject {
 final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     enum Event: Sendable {
         case devices([CaptureDeviceInfo])
+        case modes(String, [VideoMode])
         case frame(Int, String)
         case stalled(Int)
         case diagnostics(Int, String)
+        case modeUnavailable(Int, String)
         case failure(Int, String)
+    }
+    private enum ModeError: LocalizedError {
+        case unavailable
+
+        var errorDescription: String? {
+            "The selected capture mode is no longer advertised. Choose Automatic or another mode in Settings."
+        }
     }
     let session = AVCaptureSession()
     var onEvent: (@Sendable (Event) -> Void)?
@@ -228,7 +333,15 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         onEvent?(.devices(devices))
     }
 
-    func start(id: String, generation: Int) {
+    func requestModes(id: String) {
+        queue.async {
+            let modes = self.availableDevices().first(where: { $0.uniqueID == id })
+                .map(Self.advertisedModes) ?? []
+            self.onEvent?(.modes(id, VideoMode.selectableModes(from: modes)))
+        }
+    }
+
+    func start(id: String, modeDescriptorID: String?, generation: Int) {
         queue.async {
             self.stopOnQueue()
             self.generation = generation
@@ -249,7 +362,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                     }
                     self.session.addInput(input)
                     self.session.addOutput(output)
-                    try self.configureMode(device)
+                    try self.configureMode(device, descriptorID: modeDescriptorID)
                 }
                 self.output = output
                 self.lastFrame = ProcessInfo.processInfo.systemUptime
@@ -286,6 +399,9 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                 }
                 self.timer = timer
                 timer.resume()
+            } catch let error as ModeError {
+                self.onEvent?(.modeUnavailable(generation, error.localizedDescription))
+                self.stopOnQueue()
             } catch {
                 self.onEvent?(.failure(generation, error.localizedDescription))
                 self.stopOnQueue()
@@ -397,6 +513,10 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         )
     }
 
+    static func resolvedModeIndex(descriptorID: String, in modes: [VideoMode]) -> Int? {
+        modes.firstIndex(where: { $0.descriptorID == descriptorID })
+    }
+
     static func requestedDuration(for mode: VideoMode) -> CMTime {
         if mode.targetFPS == mode.maxFPS { return mode.minFrameDuration }
         if mode.targetFPS == mode.minFPS { return mode.maxFrameDuration }
@@ -451,23 +571,36 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         timing.recordDrop(reason: reason.map { String(describing: $0) } ?? "unspecified")
     }
 
-    private func configureMode(_ device: AVCaptureDevice) throws {
+    private static func advertisedModes(_ device: AVCaptureDevice) -> [VideoMode] {
+        device.formats.flatMap { format in
+            format.videoSupportedFrameRateRanges.map { range in
+                let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                return VideoMode(
+                    width: size.width,
+                    height: size.height,
+                    minFPS: range.minFrameRate,
+                    maxFPS: range.maxFrameRate,
+                    mediaSubtype: CMFormatDescriptionGetMediaSubType(format.formatDescription),
+                    minFrameDuration: range.minFrameDuration,
+                    maxFrameDuration: range.maxFrameDuration
+                )
+            }
+        }
+    }
+
+    private func configureMode(_ device: AVCaptureDevice, descriptorID: String?) throws {
         let options = device.formats.flatMap { format in
             format.videoSupportedFrameRateRanges.map { (format, $0) }
         }
-        let modes = options.map { format, range in
-            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            return VideoMode(
-                width: size.width,
-                height: size.height,
-                minFPS: range.minFrameRate,
-                maxFPS: range.maxFrameRate,
-                mediaSubtype: CMFormatDescriptionGetMediaSubType(format.formatDescription),
-                minFrameDuration: range.minFrameDuration,
-                maxFrameDuration: range.maxFrameDuration
-            )
+        let modes = Self.advertisedModes(device)
+        let index: Int?
+        if let descriptorID {
+            index = Self.resolvedModeIndex(descriptorID: descriptorID, in: modes)
+            guard index != nil else { throw ModeError.unavailable }
+        } else {
+            index = VideoMode.preferredIndex(in: modes)
         }
-        guard let index = VideoMode.preferredIndex(in: modes) else {
+        guard let index else {
             beginNegotiation(advertised: nil, requestedDuration: nil, generation: generation)
             return
         }
