@@ -1,5 +1,6 @@
 """Standalone packaging contract checks; no signing accounts or app launches."""
 from pathlib import Path
+import hashlib
 import subprocess
 import os
 import plistlib
@@ -7,8 +8,14 @@ import shutil
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+ICON_SVG = ROOT / 'Assets/AppIcon/PlayPane.svg'
 ICON_PNG = ROOT / 'Assets/AppIcon/PlayPane.png'
 ICON_ICNS = ROOT / 'Assets/AppIcon/PlayPane.icns'
+EXPECTED_HASHES = {
+    ICON_SVG: '86e248d6240395b03bbd7d473eab5cc3c336210c608bb30e5b0d4d75d41f5f2e',
+    ICON_PNG: '23b8a2bae24e78ec8ec777982801ef57ae67482145f7884559bbf1426277a2d4',
+    ICON_ICNS: '9e5cd44c2d00ef43337c070ec29b83e51a1286af91177c82c9a5e97ac37dfdca',
+}
 EXPECTED_ICONSET = {
     'icon_16x16.png': (16, 16),
     'icon_16x16@2x.png': (32, 32),
@@ -34,15 +41,36 @@ def image_size(path):
     return tuple(values)
 
 
+assert ICON_SVG.is_file(), 'Canonical editable SVG app icon source is required'
 assert ICON_PNG.is_file(), 'Canonical 1024px app icon source is required'
-assert image_size(ICON_PNG) == (1024, 1024), 'Canonical app icon must be exactly 1024x1024'
 assert ICON_ICNS.is_file(), 'Packaged PlayPane.icns is required'
+for path, expected_hash in EXPECTED_HASHES.items():
+    actual_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    label = 'approved source' if path == ICON_SVG else 'expected generated icon'
+    assert actual_hash == expected_hash, f'{path.name} does not match {label} bytes'
+assert image_size(ICON_PNG) == (1024, 1024), 'Canonical app icon must be exactly 1024x1024'
+alpha = subprocess.run(
+    ['sips', '-g', 'hasAlpha', str(ICON_PNG)],
+    check=True, capture_output=True, text=True,
+).stdout
+assert 'hasAlpha: yes' in alpha, 'Canonical app icon must preserve SVG transparency'
 with tempfile.TemporaryDirectory(prefix='playpane-icon-', dir=os.environ['TMPDIR']) as icon_directory:
-    iconset = Path(icon_directory) / 'PlayPane.iconset'
+    root = Path(icon_directory)
+    rendered = root / 'PlayPane.png'
+    subprocess.run(
+        ['sips', '-s', 'format', 'png', str(ICON_SVG), '--out', str(rendered)],
+        check=True, capture_output=True, text=True,
+    )
+    assert rendered.read_bytes() == ICON_PNG.read_bytes(), 'Canonical PNG must be the exact SVG export'
+
+    iconset = root / 'PlayPane.iconset'
     subprocess.run(['iconutil', '-c', 'iconset', '-o', str(iconset), str(ICON_ICNS)], check=True)
     actual = {path.name: image_size(path) for path in iconset.glob('*.png')}
     assert actual == EXPECTED_ICONSET, f'Unexpected ICNS slots: {actual}'
-print('PASS: canonical icon and ICNS contain every required exact-size slot')
+    assert (iconset / 'icon_512x512@2x.png').read_bytes() == ICON_PNG.read_bytes(), (
+        'ICNS 1024px native slot must contain the canonical PNG'
+    )
+print('PASS: approved SVG, exact 1024px export, alpha, and all native ICNS slots match')
 
 project = (ROOT / 'PlayPane.xcodeproj/project.pbxproj').read_text()
 assert project.count('INFOPLIST_KEY_CFBundleIconFile = PlayPane.icns;') == 2

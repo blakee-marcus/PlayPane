@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Assets/AppIcon/PlayPane.png" alt="PlayPane app icon" width="160">
+  <img src="Assets/AppIcon/PlayPane.svg" alt="PlayPane app icon" width="160">
 </p>
 
 <h1 align="center">PlayPane</h1>
