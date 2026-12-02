@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <title>PlayPane</title>
+  <desc>Flat three-color display and game controller, with the symbol group offset downward by 21 units.</desc>
+  <rect x="16" y="16" width="224" height="224" rx="50" fill="#121D2E"/>
+  <g transform="translate(0 21)">
+    <rect x="62" y="65" width="142" height="99" rx="12" fill="#22C3DD"/>
+    <rect x="52" y="53" width="142" height="99" rx="11" fill="#121D2E" stroke="#F1F5F9" stroke-width="9"/>
+    <path d="M105 126 C93 126 84 133 80 145 L71 176 C67 189 80 197 90 187 L108 171 H148 L166 187 C176 197 189 189 185 176 L176 145 C172 133 163 126 151 126 Z" fill="#F1F5F9" stroke="#121D2E" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M98 139 H106 V147 H114 V155 H106 V163 H98 V155 H90 V147 H98 Z" fill="#121D2E"/>
+    <g fill="#121D2E">
+      <circle cx="154" cy="140" r="3.8"/>
+      <circle cx="164" cy="150" r="3.8"/>
+      <circle cx="154" cy="160" r="3.8"/>
+      <circle cx="144" cy="150" r="3.8"/>
+    </g>
+  </g>
+</svg>
