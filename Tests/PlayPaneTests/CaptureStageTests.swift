@@ -30,13 +30,31 @@ private func findPreview(in view: NSView) -> PreviewNSView? {
 struct CaptureStageTests {
     @MainActor
     static func main() async throws {
-        let presentation = CaptureStagePresentation()
-        check(!presentation.controlsVisible(isPlaying: true, audioNeedsAttention: false), "gameplay hides unrequested controls")
+        let presentation = CaptureStagePresentation(inactivityDelay: .milliseconds(40))
+        check(!presentation.quickControlsVisible, "gameplay quick controls begin hidden")
         check(presentation.controlsVisible(isPlaying: false, audioNeedsAttention: false), "setup and video recovery keep controls reachable")
-        check(presentation.controlsVisible(isPlaying: true, audioNeedsAttention: true), "audio failure reveals controls without covering video")
-        presentation.controlsRequested = true
-        check(presentation.controlsVisible(isPlaying: true, audioNeedsAttention: false), "menu preference reveals gameplay controls")
-        presentation.controlsRequested = false
+        check(presentation.controlsVisible(isPlaying: true, audioNeedsAttention: true), "audio failure reveals recovery controls without covering video")
+
+        presentation.revealQuickControls()
+        check(presentation.quickControlsVisible, "keyboard command reveals gameplay quick controls")
+        presentation.setQuickControlsHovered(true)
+        try await Task.sleep(for: .milliseconds(70))
+        check(presentation.quickControlsVisible, "hover pins gameplay quick controls past inactivity timeout")
+        presentation.setQuickControlsHovered(false)
+        try await Task.sleep(for: .milliseconds(150))
+        check(!presentation.quickControlsVisible, "gameplay quick controls hide after hover ends and inactivity elapses")
+
+        presentation.revealQuickControls()
+        presentation.setQuickControlsFocused(true)
+        try await Task.sleep(for: .milliseconds(70))
+        check(presentation.quickControlsVisible, "keyboard focus pins gameplay quick controls")
+        presentation.setQuickControlsFocused(false)
+        presentation.setQuickControlsManipulating(true)
+        try await Task.sleep(for: .milliseconds(70))
+        check(presentation.quickControlsVisible, "active manipulation pins gameplay quick controls")
+        presentation.setQuickControlsManipulating(false)
+        try await Task.sleep(for: .milliseconds(150))
+        check(!presentation.quickControlsVisible, "gameplay quick controls hide after focus and manipulation end")
 
         _ = NSApplication.shared
         // Keep the mounted production coordinator deterministic: real AVFoundation
@@ -76,7 +94,7 @@ struct CaptureStageTests {
         let videoGeneration = capture.model.generation
         let audioGeneration = audio.model.generation
         for index in 1...3 {
-            presentation.controlsRequested.toggle()
+            presentation.revealQuickControls()
             host.rootView = CaptureStageView(
                 coordinator: capture,
                 audio: audio,
