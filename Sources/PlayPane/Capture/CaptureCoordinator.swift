@@ -28,6 +28,9 @@ extension AVCaptureConnection: VideoFrameDurationConfigurable {}
 
 @MainActor
 final class CaptureCoordinator: ObservableObject {
+    static let devicePreferenceKey = "captureDeviceID"
+    static let modePreferenceKey = "captureModeDescriptorID"
+    static let automaticReconnectionPreferenceKey = "automaticCaptureReconnection"
     @Published private(set) var model = CaptureModel()
     @Published private(set) var devices: [CaptureDeviceInfo] = []
     @Published private(set) var selectedID = ""
@@ -43,6 +46,8 @@ final class CaptureCoordinator: ObservableObject {
     private var bootstrapped = false
     private var requiresModeChoice = false
     private var requestedModeIDs: Set<String> = []
+    private var launchRestorationPending = false
+    private var awaitingModeValidation = false
     private let worker: any CaptureWorking
     private let authorizationStatus: () -> AVAuthorizationStatus
     private let requestAccess: (@escaping @Sendable (Bool) -> Void) -> Void
@@ -53,10 +58,18 @@ final class CaptureCoordinator: ObservableObject {
          authorizationStatus: @escaping () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .video) },
          requestAccess: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = {
              AVCaptureDevice.requestAccess(for: .video, completionHandler: $0)
-         }) {
+         },
+         userDefaults: UserDefaults = .standard) {
         self.worker = worker
         self.authorizationStatus = authorizationStatus
         self.requestAccess = requestAccess
+        if let deviceID = Self.persistedIdentifier(forKey: Self.devicePreferenceKey, in: userDefaults) {
+            selectedID = deviceID
+            requestedID = deviceID
+            selectedModeDescriptorID = Self.persistedIdentifier(forKey: Self.modePreferenceKey, in: userDefaults)
+            launchRestorationPending = true
+        }
+        automaticReconnectionEnabled = Self.persistedAutomaticReconnection(in: userDefaults)
         worker.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.receive(event) }
         }
@@ -71,7 +84,12 @@ final class CaptureCoordinator: ObservableObject {
     func refresh() { worker.discover() }
 
     func connect(to id: String? = nil) {
-        if let id { selectedID = id; automaticRetries = 0 }
+        if let id {
+            selectedID = id
+            launchRestorationPending = false
+            awaitingModeValidation = false
+            automaticRetries = 0
+        }
         if !selectedID.isEmpty { requestedID = selectedID }
         guard !permissionRequestPending else { return }
         switch authorizationStatus() {
@@ -102,6 +120,8 @@ final class CaptureCoordinator: ObservableObject {
     func selectCaptureMode(_ descriptorID: String?) {
         guard descriptorID != selectedModeDescriptorID else { return }
         selectedModeDescriptorID = descriptorID
+        launchRestorationPending = false
+        awaitingModeValidation = false
         requiresModeChoice = false
         automaticRetries = 0
         guard !selectedID.isEmpty, devices.contains(where: { $0.id == selectedID }) else { return }
@@ -143,6 +163,8 @@ final class CaptureCoordinator: ObservableObject {
         selectedID = deviceID
         requestedID = deviceID
         selectedModeDescriptorID = modeDescriptorID
+        launchRestorationPending = false
+        awaitingModeValidation = false
         requiresModeChoice = false
         automaticRetries = 0
         requestModes(for: deviceID)
@@ -199,6 +221,20 @@ final class CaptureCoordinator: ObservableObject {
                 }
                 return
             }
+            if launchRestorationPending, let requestedID,
+               found.contains(where: { $0.id == requestedID }) {
+                selectedID = requestedID
+                if selectedModeDescriptorID != nil {
+                    awaitingModeValidation = true
+                    model.reset(to: .ready)
+                    diagnostics = "Validating the saved capture mode against the connected device…"
+                    requestModes(for: requestedID)
+                } else {
+                    launchRestorationPending = false
+                    connect()
+                }
+                return
+            }
             if model.state == .disconnected, automaticReconnectionEnabled, let requestedID {
                 selectedID = requestedID
                 connect()
@@ -235,13 +271,28 @@ final class CaptureCoordinator: ObservableObject {
             guard deviceID == selectedID else { return }
             if availableModes.map(\.descriptorID) != newIDs {
                 availableModes = newModes
-                if let descriptorID = selectedModeDescriptorID,
+                if !awaitingModeValidation, let descriptorID = selectedModeDescriptorID,
                    !newModes.contains(where: { $0.descriptorID == descriptorID }) {
                     requiresModeChoice = true
                     model.reset(to: .failed("The selected capture mode is no longer advertised. Choose Automatic or another mode in Settings."))
                     frameDescription = ""
                     worker.stop()
                 }
+            }
+            if awaitingModeValidation {
+                guard let descriptorID = selectedModeDescriptorID,
+                      newModes.contains(where: { $0.descriptorID == descriptorID }) else {
+                    launchRestorationPending = false
+                    awaitingModeValidation = false
+                    requiresModeChoice = true
+                    model.reset(to: .failed("The selected capture mode is no longer advertised. Choose Automatic or another mode in Settings."))
+                    frameDescription = ""
+                    worker.stop()
+                    return
+                }
+                launchRestorationPending = false
+                awaitingModeValidation = false
+                connect()
             }
         case .frame(let generation, let description):
             guard generation == model.generation else { return }
@@ -267,6 +318,16 @@ final class CaptureCoordinator: ObservableObject {
             frameDescription = ""
             worker.stop()
         }
+    }
+
+    private static func persistedIdentifier(forKey key: String, in defaults: UserDefaults) -> String? {
+        guard let value = defaults.object(forKey: key) as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func persistedAutomaticReconnection(in defaults: UserDefaults) -> Bool {
+        guard let value = defaults.object(forKey: automaticReconnectionPreferenceKey) as? Bool else { return true }
+        return value
     }
 }
 

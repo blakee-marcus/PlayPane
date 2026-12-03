@@ -17,6 +17,11 @@ final class UnifiedSettingsController: ObservableObject {
         automaticReconnection: true
     )
     @Published private(set) var validationMessage: String?
+    private let userDefaults: UserDefaults
+
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+    }
 
     func open(capture: CaptureCoordinator, audio: GameAudioCoordinator) {
         let deviceID = capture.devices.contains(where: { $0.id == capture.selectedID })
@@ -65,16 +70,41 @@ final class UnifiedSettingsController: ObservableObject {
             audio.followVideo(capture.selectedID.isEmpty ? nil : capture.selectedID)
         }
 
-        if let inputID = draft.audioInputID, inputID != audio.model.selectedInputID {
-            audio.selectInput(inputID)
+        if let inputID = draft.audioInputID {
+            if inputID != audio.model.selectedInputID {
+                audio.selectInput(inputID)
+            }
+            if !capture.selectedID.isEmpty {
+                audio.requestConnection(following: capture.selectedID)
+            }
+        } else {
+            audio.clearInputSelection()
         }
-        if !capture.selectedID.isEmpty {
-            audio.requestConnection(following: capture.selectedID)
-        }
+
+        persistValidatedDraft()
 
         validationMessage = nil
         isPresented = false
         return true
+    }
+
+    private func persistValidatedDraft() {
+        if draft.captureDeviceID.isEmpty {
+            userDefaults.removeObject(forKey: CaptureCoordinator.devicePreferenceKey)
+        } else {
+            userDefaults.set(draft.captureDeviceID, forKey: CaptureCoordinator.devicePreferenceKey)
+        }
+        if let modeID = draft.captureModeDescriptorID {
+            userDefaults.set(modeID, forKey: CaptureCoordinator.modePreferenceKey)
+        } else {
+            userDefaults.removeObject(forKey: CaptureCoordinator.modePreferenceKey)
+        }
+        if let inputID = draft.audioInputID {
+            userDefaults.set(inputID, forKey: GameAudioCoordinator.inputPreferenceKey)
+        } else {
+            userDefaults.removeObject(forKey: GameAudioCoordinator.inputPreferenceKey)
+        }
+        userDefaults.set(draft.automaticReconnection, forKey: CaptureCoordinator.automaticReconnectionPreferenceKey)
     }
 
     private func validate(capture: CaptureCoordinator, audio: GameAudioCoordinator) -> String? {

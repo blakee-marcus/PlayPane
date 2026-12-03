@@ -68,6 +68,11 @@ struct GameAudioModel: Sendable {
         invalidate(to: .ready)
         selectedInputID = id
     }
+    mutating func clearSelection() {
+        guard selectedInputID != nil else { return }
+        invalidate(to: .unavailable)
+        selectedInputID = nil
+    }
     mutating func begin() -> Int? {
         guard selectedInputID != nil, videoID != nil else { return nil }
         switch state {

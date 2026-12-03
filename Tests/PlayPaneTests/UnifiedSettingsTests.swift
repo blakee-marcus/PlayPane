@@ -47,11 +47,14 @@ private func checkSettings(_ condition: @autoclosure () -> Bool, _ message: Stri
 struct UnifiedSettingsTests {
     @MainActor
     static func main() async throws {
+        let suiteName = "PlayPane.UnifiedSettingsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
         let captureWorker = SettingsCaptureWorker()
-        let capture = CaptureCoordinator(worker: captureWorker, authorizationStatus: { .authorized })
+        let capture = CaptureCoordinator(worker: captureWorker, authorizationStatus: { .authorized }, userDefaults: defaults)
         let audioBackend = SettingsAudioBackend()
-        let audio = GameAudioCoordinator(backend: audioBackend, permissions: SettingsAudioPermissions())
-        let settings = UnifiedSettingsController()
+        let audio = GameAudioCoordinator(backend: audioBackend, permissions: SettingsAudioPermissions(), userDefaults: defaults)
+        let settings = UnifiedSettingsController(userDefaults: defaults)
         let card = CaptureDeviceInfo(id: "usb", name: "Capture Card")
         let mode = VideoMode(
             width: 1920,
@@ -102,6 +105,10 @@ struct UnifiedSettingsTests {
         checkSettings(!settings.isPresented && capture.selectedModeDescriptorID == activeMode
                       && audio.model.selectedInputID == activeAudio,
                       "Cancel dismisses without changing active configuration")
+        checkSettings(defaults.object(forKey: CaptureCoordinator.devicePreferenceKey) == nil
+                      && defaults.object(forKey: GameAudioCoordinator.inputPreferenceKey) == nil
+                      && defaults.object(forKey: CaptureCoordinator.automaticReconnectionPreferenceKey) == nil,
+                      "Cancel does not persist pending capture preferences")
 
         settings.open(capture: capture, audio: audio)
         settings.draft.captureModeDescriptorID = nil
@@ -118,6 +125,11 @@ struct UnifiedSettingsTests {
         checkSettings(audioBackend.starts.count == 1 && audioBackend.starts.last?.id == secondAudio.id
                       && audioBackend.starts.last?.volume == 0.64 && audio.model.volume == 0.64,
                       "Apply is one connection action that preserves game volume across a capture-mode change")
+        checkSettings(defaults.string(forKey: CaptureCoordinator.devicePreferenceKey) == card.id
+                      && defaults.object(forKey: CaptureCoordinator.modePreferenceKey) == nil
+                      && defaults.string(forKey: GameAudioCoordinator.inputPreferenceKey) == secondAudio.id
+                      && defaults.object(forKey: CaptureCoordinator.automaticReconnectionPreferenceKey) as? Bool == false,
+                      "Apply persists only the validated active capture preferences")
 
         settings.open(capture: capture, audio: audio)
         let startsBeforeNoOp = captureWorker.starts.count
@@ -127,6 +139,21 @@ struct UnifiedSettingsTests {
         checkSettings(captureWorker.starts.count == startsBeforeNoOp && audioBackend.stops == audioStopsBeforeNoOp
                       && audioBackend.starts.count == audioStartsBeforeNoOp,
                       "no-op Apply does not restart capture or audio")
+
+        settings.open(capture: capture, audio: audio)
+        settings.draft.captureModeDescriptorID = mode.descriptorID
+        checkSettings(settings.apply(capture: capture, audio: audio)
+                      && defaults.string(forKey: CaptureCoordinator.modePreferenceKey) == mode.descriptorID,
+                      "Apply persists an explicitly selected advertised capture mode")
+
+        settings.open(capture: capture, audio: audio)
+        settings.draft.audioInputID = nil
+        let stopsBeforeClearingAudio = audioBackend.stops
+        checkSettings(settings.apply(capture: capture, audio: audio)
+                      && audio.model.selectedInputID == nil
+                      && audioBackend.stops == stopsBeforeClearingAudio + 1
+                      && defaults.object(forKey: GameAudioCoordinator.inputPreferenceKey) == nil,
+                      "Apply clears an explicit audio selection before removing its persisted preference")
 
         settings.open(capture: capture, audio: audio)
         settings.draft.captureModeDescriptorID = mode.descriptorID
@@ -153,7 +180,8 @@ struct UnifiedSettingsTests {
         settings.open(capture: capture, audio: audio)
         settings.draft.captureDeviceID = "missing-device"
         checkSettings(!settings.apply(capture: capture, audio: audio) && settings.isPresented
-                      && settings.validationMessage != nil,
+                      && settings.validationMessage != nil
+                      && defaults.string(forKey: CaptureCoordinator.devicePreferenceKey) == card.id,
                       "invalid Apply preserves active configuration and keeps settings open")
     }
 }
