@@ -4,13 +4,17 @@ import Foundation
 final class ControlledAudioCapture: GameAudioCapturing, @unchecked Sendable {
     var onEvent: (@Sendable (GameAudioEvent) -> Void)?
     private(set) var requests: [Int] = []
-    private(set) var starts: [(id: String, generation: Int, muted: Bool)] = []
+    private(set) var starts: [(id: String, generation: Int, muted: Bool, volume: Double)] = []
     private(set) var stops = 0
     private(set) var muteChanges: [Bool] = []
+    private(set) var volumeChanges: [(volume: Double, muted: Bool, generation: Int)] = []
     func discover(request: Int) { requests.append(request) }
-    func start(inputID: String, generation: Int, muted: Bool) { starts.append((inputID, generation, muted)) }
+    func start(inputID: String, generation: Int, muted: Bool, volume: Double) { starts.append((inputID, generation, muted, volume)) }
     func stop() { stops += 1 }
     func setMuted(_ value: Bool, generation: Int) { muteChanges.append(value) }
+    func setVolume(_ volume: Double, muted: Bool, generation: Int) {
+        volumeChanges.append((volume, muted, generation))
+    }
 }
 
 @MainActor
@@ -58,10 +62,26 @@ struct GameAudioCoordinatorTests {
         backend.onEvent?(.samples(generation: active, description: "48000 Hz · 2 channels"))
         try await settle()
         check(audio.model.state == .playing && audio.sampleDescription == "48000 Hz · 2 channels", "production coordinator waits for actual sample events")
+        let startsBeforeVolume = backend.starts.count
+        let stopsBeforeVolume = backend.stops
+        let generationBeforeVolume = audio.model.generation
+        audio.setVolume(0)
+        audio.setVolume(1)
+        check(backend.volumeChanges.map(\.volume) == [0, 1]
+              && backend.volumeChanges.allSatisfy { !$0.muted && $0.generation == generationBeforeVolume },
+              "0 and 100 percent volume updates reach the active generation immediately")
+        check(backend.starts.count == startsBeforeVolume && backend.stops == stopsBeforeVolume
+              && audio.model.generation == generationBeforeVolume,
+              "volume updates do not restart capture or increment its generation")
         audio.setMuted(true)
         check(backend.muteChanges == [true] && backend.starts.count == 1 && audio.model.state == .muted, "mute reaches audio backend without rebuilding a session")
+        audio.setVolume(0.25)
+        check(backend.volumeChanges.last?.volume == 0.25 && backend.volumeChanges.last?.muted == true
+              && backend.starts.count == startsBeforeVolume && backend.stops == stopsBeforeVolume,
+              "muted volume changes persist immediately without producing a session restart")
         audio.setMuted(false)
         check(backend.muteChanges == [true, false] && audio.model.state == .playing, "unmute resumes the existing monitor")
+        check(audio.model.volume == 0.25, "unmute preserves the selected game volume")
         audio.stop()
         backend.onEvent?(.samples(generation: active, description: "late"))
         try await settle()
@@ -158,6 +178,7 @@ struct GameAudioCoordinatorTests {
         try await settle()
         recovery.selectInput(original.id)
         recovery.setMuted(true)
+        recovery.setVolume(0.37)
         recovery.start()
         let originalGeneration = recoveryBackend.starts.last!.generation
         recoveryBackend.onEvent?(.samples(generation: originalGeneration, description: "48000 Hz"))
@@ -187,8 +208,9 @@ struct GameAudioCoordinatorTests {
               "changed-ID re-enumeration restores the unique manually selected hardware")
         check(recoveryBackend.starts.count == startsBeforeReturn + 1
               && recoveryBackend.starts.last!.generation > originalGeneration
-              && recoveryBackend.starts.last?.muted == true,
-              "returning selected audio restarts once with a newer generation and preserves mute")
+              && recoveryBackend.starts.last?.muted == true
+              && recoveryBackend.starts.last?.volume == 0.37,
+              "returning selected audio restarts once with a newer generation and preserves mute and volume")
         recoveryBackend.onEvent?(.discovered(request: recoveryBackend.requests.last!, inputs: [reenumerated], outputName: "Speakers"))
         try await settle()
         check(recoveryBackend.starts.count == startsBeforeReturn + 1,
@@ -380,6 +402,28 @@ struct GameAudioCoordinatorTests {
         explicit.requestConnection(following: "unknown-video")
         check(explicitBackend.starts.count == 1 && explicitBackend.starts.last?.id == duplicateB.id,
               "valid explicit audio choice outranks automatic matching")
+
+        let suiteName = "PlayPane.GameAudioCoordinatorTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let persistedBackend = ControlledAudioCapture()
+        let persistedPermissions = ControlledAudioPermissions()
+        persistedPermissions.status = .authorized
+        let persisted = GameAudioCoordinator(backend: persistedBackend, permissions: persistedPermissions,
+                                             userDefaults: defaults)
+        check(persisted.model.volume == 0.5, "missing persisted game volume uses the 50 percent default")
+        persisted.setVolume(0.73)
+        let relaunched = GameAudioCoordinator(backend: ControlledAudioCapture(), permissions: persistedPermissions,
+                                              userDefaults: defaults)
+        check(relaunched.model.volume == 0.73, "fresh coordinator restores persisted game volume")
+        defaults.set(4.0, forKey: GameAudioCoordinator.volumePreferenceKey)
+        let clamped = GameAudioCoordinator(backend: ControlledAudioCapture(), permissions: persistedPermissions,
+                                           userDefaults: defaults)
+        check(clamped.model.volume == 1, "out-of-range persisted game volume is clamped")
+        defaults.set("not-a-number", forKey: GameAudioCoordinator.volumePreferenceKey)
+        let malformed = GameAudioCoordinator(backend: ControlledAudioCapture(), permissions: persistedPermissions,
+                                             userDefaults: defaults)
+        check(malformed.model.volume == 0.5, "malformed persisted game volume falls back to 50 percent")
     }
 
     static func waitForRequests(_ expected: Int, in backend: ControlledAudioCapture) async throws {

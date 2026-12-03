@@ -12,9 +12,10 @@ enum GameAudioEvent: Sendable {
 protocol GameAudioCapturing: AnyObject, Sendable {
     var onEvent: (@Sendable (GameAudioEvent) -> Void)? { get set }
     func discover(request: Int)
-    func start(inputID: String, generation: Int, muted: Bool)
+    func start(inputID: String, generation: Int, muted: Bool, volume: Double)
     func stop()
     func setMuted(_ value: Bool, generation: Int)
+    func setVolume(_ volume: Double, muted: Bool, generation: Int)
 }
 
 enum GameAudioPermission { case notDetermined, denied, authorized }
@@ -27,7 +28,8 @@ protocol GameAudioPermissions: AnyObject {
 
 @MainActor
 final class GameAudioCoordinator: ObservableObject {
-    @Published private(set) var model = GameAudioModel()
+    static let volumePreferenceKey = "gameAudioVolume"
+    @Published private(set) var model: GameAudioModel
     @Published private(set) var inputs: [AudioInputInfo] = []
     @Published private(set) var outputName = "System Default"
     @Published private(set) var sampleDescription = ""
@@ -35,6 +37,7 @@ final class GameAudioCoordinator: ObservableObject {
     @Published var showHelp = false
     private let backend: any GameAudioCapturing
     private let permissions: any GameAudioPermissions
+    private let userDefaults: UserDefaults
     private var discoveryRequest = 0
     private var permissionRequest = 0
     private var permissionPending = false
@@ -50,10 +53,12 @@ final class GameAudioCoordinator: ObservableObject {
     private var retryTask: Task<Void, Never>?
 
     init(backend: any GameAudioCapturing, permissions: any GameAudioPermissions,
-         automaticRetryDelay: Duration = .seconds(1)) {
+         automaticRetryDelay: Duration = .seconds(1), userDefaults: UserDefaults = .standard) {
         self.backend = backend
         self.permissions = permissions
         self.automaticRetryDelay = automaticRetryDelay
+        self.userDefaults = userDefaults
+        self.model = GameAudioModel(volume: Self.persistedVolume(in: userDefaults))
         backend.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.receive(event) }
         }
@@ -69,6 +74,8 @@ final class GameAudioCoordinator: ObservableObject {
         default: false
         }
     }
+
+    var volumePercentage: String { "\(Int((model.volume * 100).rounded()))%" }
 
     var needsAttention: Bool {
         switch model.state {
@@ -203,7 +210,7 @@ final class GameAudioCoordinator: ObservableObject {
                 automaticRecoveryAttempts = 0
             }
             sampleDescription = ""
-            backend.start(inputID: inputID, generation: generation, muted: model.isMuted)
+            backend.start(inputID: inputID, generation: generation, muted: model.isMuted, volume: model.volume)
         }
     }
 
@@ -247,6 +254,20 @@ final class GameAudioCoordinator: ObservableObject {
         guard model.isMuted != value else { return }
         model.setMuted(value)
         backend.setMuted(value, generation: model.generation)
+    }
+
+    func setVolume(_ value: Double) {
+        let normalized = GameAudioModel.normalizedVolume(value)
+        guard model.volume != normalized else { return }
+        model.setVolume(normalized)
+        userDefaults.set(normalized, forKey: Self.volumePreferenceKey)
+        backend.setVolume(normalized, muted: model.isMuted, generation: model.generation)
+    }
+
+    private static func persistedVolume(in defaults: UserDefaults) -> Double {
+        guard let object = defaults.object(forKey: volumePreferenceKey), !(object is Bool),
+              let number = object as? NSNumber, number.doubleValue.isFinite else { return 0.5 }
+        return GameAudioModel.normalizedVolume(number.doubleValue)
     }
 
     private func receive(_ event: GameAudioEvent) {

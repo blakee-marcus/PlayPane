@@ -2,6 +2,34 @@
 import CoreAudio
 import Foundation
 
+struct GameAudioPreviewVolumeState {
+    private(set) var generation = 0
+    private(set) var volume = 0.5
+    private(set) var isMuted = false
+
+    mutating func begin(generation: Int, volume: Double, muted: Bool) -> Float {
+        self.generation = generation
+        self.volume = GameAudioModel.normalizedVolume(volume)
+        isMuted = muted
+        return effectiveVolume
+    }
+
+    mutating func setMuted(_ value: Bool, generation: Int) -> Float? {
+        guard generation == self.generation else { return nil }
+        isMuted = value
+        return effectiveVolume
+    }
+
+    mutating func setVolume(_ value: Double, muted: Bool, generation: Int) -> Float? {
+        guard generation == self.generation else { return nil }
+        volume = GameAudioModel.normalizedVolume(value)
+        isMuted = muted
+        return effectiveVolume
+    }
+
+    private var effectiveVolume: Float { isMuted ? 0 : Float(volume) }
+}
+
 /// The callback is installed once before discover/start. Mutable AVFoundation
 /// objects, observers, and timers are confined to this independent serial queue.
 final class GameAudioCaptureWorker: NSObject, GameAudioCapturing, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
@@ -11,6 +39,7 @@ final class GameAudioCaptureWorker: NSObject, GameAudioCapturing, AVCaptureAudio
     private var preview: AVCaptureAudioPreviewOutput?
     private var samples: AVCaptureAudioDataOutput?
     private var generation = 0
+    private var previewVolume = GameAudioPreviewVolumeState()
     private var lastSample = 0.0
     private var lastPublished = 0.0
     private var timer: DispatchSourceTimer?
@@ -44,17 +73,18 @@ final class GameAudioCaptureWorker: NSObject, GameAudioCapturing, AVCaptureAudio
         let result = withUnsafeMutablePointer(to: &name) { AudioObjectGetPropertyData(id, &address, 0, nil, &size, $0) }
         return result == noErr ? name as String : "System Default"
     }
-    static func makePreviewOutput(muted: Bool) -> AVCaptureAudioPreviewOutput {
+    static func makePreviewOutput(volume: Double, muted: Bool) -> AVCaptureAudioPreviewOutput {
         let output = AVCaptureAudioPreviewOutput()
         output.outputDeviceUniqueID = nil
-        output.volume = muted ? 0 : 0.5
+        output.volume = muted ? 0 : Float(GameAudioModel.normalizedVolume(volume))
         return output
     }
 
-    func start(inputID: String, generation: Int, muted: Bool) {
+    func start(inputID: String, generation: Int, muted: Bool, volume: Double) {
         queue.async {
             self.stopOnQueue()
             self.generation = generation
+            let effectiveVolume = self.previewVolume.begin(generation: generation, volume: volume, muted: muted)
             guard let device = self.availableInputs().first(where: { $0.uniqueID == inputID }) else {
                 self.onEvent?(.failed(generation: generation, message: "The selected USB audio input is unavailable. Scan again and choose the capture card's audio input."))
                 return
@@ -67,7 +97,7 @@ final class GameAudioCaptureWorker: NSObject, GameAudioCapturing, AVCaptureAudio
                 let session = AVCaptureSession()
                 self.session = session
                 let input = try AVCaptureDeviceInput(device: device)
-                let preview = Self.makePreviewOutput(muted: muted)
+                let preview = Self.makePreviewOutput(volume: Double(effectiveVolume), muted: false)
                 let samples = AVCaptureAudioDataOutput()
                 samples.setSampleBufferDelegate(self, queue: self.queue)
                 do {
@@ -119,8 +149,17 @@ final class GameAudioCaptureWorker: NSObject, GameAudioCapturing, AVCaptureAudio
 
     func setMuted(_ value: Bool, generation: Int) {
         queue.async {
-            guard generation == self.generation else { return }
-            self.preview?.volume = value ? 0 : 0.5
+            guard generation == self.generation,
+                  let volume = self.previewVolume.setMuted(value, generation: generation) else { return }
+            self.preview?.volume = volume
+        }
+    }
+
+    func setVolume(_ volume: Double, muted: Bool, generation: Int) {
+        queue.async {
+            guard generation == self.generation,
+                  let effectiveVolume = self.previewVolume.setVolume(volume, muted: muted, generation: generation) else { return }
+            self.preview?.volume = effectiveVolume
         }
     }
 

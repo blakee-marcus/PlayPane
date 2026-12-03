@@ -11,6 +11,12 @@ struct GameAudioStateTests {
         let usb = AudioInputInfo(id: "audio-usb", name: "USB Audio", modelID: "unknown", isUSB: true)
         let builtIn = AudioInputInfo(id: "builtin", name: "Microphone", modelID: "built-in", isUSB: false)
         var model = GameAudioModel()
+        expect(model.volume == 0.5, "game volume defaults to 50 percent")
+        model.setVolume(-1)
+        expect(model.volume == 0, "game volume clamps values below zero")
+        model.setVolume(2)
+        expect(model.volume == 1, "game volume clamps values above one")
+        model.setVolume(0.5)
         model.followVideo("video-usb")
         model.select(usb.id, from: [usb, builtIn])
         guard let generation = model.begin() else { print("FAIL: selected USB input must be startable"); exit(1) }

@@ -39,6 +39,16 @@ struct GameAudioModel: Sendable {
     private(set) var selectedInputID: String?
     private(set) var videoID: String?
     private(set) var isMuted = false
+    private(set) var volume: Double
+
+    init(volume: Double = 0.5) {
+        self.volume = Self.normalizedVolume(volume)
+    }
+
+    static func normalizedVolume(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.5 }
+        return min(max(value, 0), 1)
+    }
 
     mutating func followVideo(_ id: String?) {
         guard videoID != id else { return }
@@ -75,6 +85,9 @@ struct GameAudioModel: Sendable {
     mutating func setMuted(_ value: Bool) {
         isMuted = value
         if state == .playing || state == .muted { state = value ? .muted : .playing }
+    }
+    mutating func setVolume(_ value: Double) {
+        volume = Self.normalizedVolume(value)
     }
     mutating func invalidate(to state: AudioState) {
         generation += 1

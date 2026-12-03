@@ -19,15 +19,16 @@ private final class SettingsCaptureWorker: CaptureWorking {
 private final class SettingsAudioBackend: GameAudioCapturing, @unchecked Sendable {
     var onEvent: (@Sendable (GameAudioEvent) -> Void)?
     var requests: [Int] = []
-    var starts: [(id: String, generation: Int, muted: Bool)] = []
+    var starts: [(id: String, generation: Int, muted: Bool, volume: Double)] = []
     var stops = 0
 
     func discover(request: Int) { requests.append(request) }
-    func start(inputID: String, generation: Int, muted: Bool) {
-        starts.append((inputID, generation, muted))
+    func start(inputID: String, generation: Int, muted: Bool, volume: Double) {
+        starts.append((inputID, generation, muted, volume))
     }
     func stop() { stops += 1 }
     func setMuted(_ value: Bool, generation: Int) {}
+    func setVolume(_ volume: Double, muted: Bool, generation: Int) {}
 }
 
 @MainActor
@@ -76,6 +77,7 @@ struct UnifiedSettingsTests {
         ))
         try await Task.sleep(for: .milliseconds(30))
         audio.selectInput(firstAudio.id)
+        audio.setVolume(0.64)
 
         settings.open(capture: capture, audio: audio)
         checkSettings(settings.isPresented, "settings open through the shared presentation controller")
@@ -113,8 +115,9 @@ struct UnifiedSettingsTests {
                       "Apply updates relevant active settings and dismisses")
         checkSettings(captureWorker.starts.count == startsBeforeApply + 1,
                       "capture-affecting Apply restarts capture exactly once")
-        checkSettings(audioBackend.starts.count == 1 && audioBackend.starts.last?.id == secondAudio.id,
-                      "Apply is one connection action that starts the explicit audio choice")
+        checkSettings(audioBackend.starts.count == 1 && audioBackend.starts.last?.id == secondAudio.id
+                      && audioBackend.starts.last?.volume == 0.64 && audio.model.volume == 0.64,
+                      "Apply is one connection action that preserves game volume across a capture-mode change")
 
         settings.open(capture: capture, audio: audio)
         let startsBeforeNoOp = captureWorker.starts.count

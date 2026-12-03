@@ -144,6 +144,22 @@ struct UnifiedSettingsView: View {
                         get: { audio.model.isMuted },
                         set: { audio.setMuted($0) }
                     ))
+                    Slider(
+                        value: Binding(get: { audio.model.volume }, set: { audio.setVolume($0) }),
+                        in: 0...1,
+                        step: 0.01
+                    ) {
+                        Text("Game volume")
+                    } minimumValueLabel: {
+                        Text("0%")
+                    } maximumValueLabel: {
+                        Text("100%")
+                    }
+                    .accessibilityLabel("Game volume")
+                    .accessibilityValue(audio.volumePercentage)
+                    Text(audio.volumePercentage)
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
                     HStack {
                         if audio.model.state == .permissionRequired {
                             Button("Allow Capture Audio…") { audio.requestPermission() }
