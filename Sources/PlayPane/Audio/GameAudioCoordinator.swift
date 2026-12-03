@@ -29,6 +29,9 @@ protocol GameAudioPermissions: AnyObject {
 @MainActor
 final class GameAudioCoordinator: ObservableObject {
     static let volumePreferenceKey = "gameAudioVolume"
+    static let inputPreferenceKey = "captureAudioInputID"
+    static let videoDevicePreferenceKey = "captureDeviceID"
+    static let automaticReconnectionPreferenceKey = "automaticCaptureReconnection"
     @Published private(set) var model: GameAudioModel
     @Published private(set) var inputs: [AudioInputInfo] = []
     @Published private(set) var outputName = "System Default"
@@ -45,6 +48,8 @@ final class GameAudioCoordinator: ObservableObject {
     private var connectionPermissionPending = false
     private var preferredInputID: String?
     private var preferredInputSignature: (name: String, modelID: String)?
+    private var persistedVideoID: String?
+    private var restoringPersistedInput = false
     private var automaticRecoveryRequested = false
     private var recoveryVideoID: String?
     private var automaticRecoveryAttempts = 0
@@ -59,6 +64,10 @@ final class GameAudioCoordinator: ObservableObject {
         self.automaticRetryDelay = automaticRetryDelay
         self.userDefaults = userDefaults
         self.model = GameAudioModel(volume: Self.persistedVolume(in: userDefaults))
+        self.preferredInputID = Self.persistedInputID(in: userDefaults)
+        self.persistedVideoID = Self.persistedVideoID(in: userDefaults)
+        self.restoringPersistedInput = self.preferredInputID != nil && self.persistedVideoID != nil
+        self.automaticReconnectionEnabled = Self.persistedAutomaticReconnection(in: userDefaults)
         backend.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.receive(event) }
         }
@@ -86,7 +95,10 @@ final class GameAudioCoordinator: ObservableObject {
 
     var statusText: String {
         switch model.state {
-        case .unavailable: model.videoID == nil ? "Connect video before enabling game audio" : "Choose a USB capture audio input"
+        case .unavailable:
+            if model.videoID == nil { "Connect video before enabling game audio" }
+            else if preferredInputID != nil { "Saved capture audio input is not connected. Connect it or choose another input in Settings." }
+            else { "Choose a USB capture audio input" }
         case .ready: "Game audio is ready to start"
         case .permissionRequired: "Microphone access is required for capture-card audio"
         case .permissionDenied: "Microphone access is off. Enable PlayPane in Privacy & Security → Microphone."
@@ -109,9 +121,12 @@ final class GameAudioCoordinator: ObservableObject {
         } else {
             preservesInterruptedSource = false
         }
-        if !preservesInterruptedSource {
+        let preservesPersistedSource = restoringPersistedInput && (id == nil || id == persistedVideoID)
+        if !preservesInterruptedSource && !preservesPersistedSource {
             preferredInputID = nil
             preferredInputSignature = nil
+            persistedVideoID = nil
+            restoringPersistedInput = false
             automaticRecoveryRequested = false
             recoveryVideoID = nil
             automaticRecoveryAttempts = 0
@@ -148,6 +163,7 @@ final class GameAudioCoordinator: ObservableObject {
         model.select(id, from: inputs)
         if model.selectedInputID == id, let input = inputs.first(where: { $0.id == id }) {
             remember(input)
+            restoringPersistedInput = false
             if !wasSelected {
                 automaticRecoveryRequested = false
                 recoveryVideoID = nil
@@ -161,6 +177,25 @@ final class GameAudioCoordinator: ObservableObject {
             sampleDescription = ""
             backend.stop()
         }
+    }
+
+    func clearInputSelection() {
+        guard model.selectedInputID != nil else { return }
+        model.clearSelection()
+        preferredInputID = nil
+        preferredInputSignature = nil
+        persistedVideoID = nil
+        restoringPersistedInput = false
+        connectionPending = false
+        connectionPermissionPending = false
+        automaticRecoveryRequested = false
+        recoveryVideoID = nil
+        automaticRecoveryAttempts = 0
+        retryTask?.cancel()
+        retryTask = nil
+        permissionRequest += 1
+        sampleDescription = ""
+        backend.stop()
     }
 
     func setAutomaticReconnection(_ enabled: Bool) {
@@ -270,6 +305,21 @@ final class GameAudioCoordinator: ObservableObject {
         return GameAudioModel.normalizedVolume(number.doubleValue)
     }
 
+    private static func persistedInputID(in defaults: UserDefaults) -> String? {
+        guard let value = defaults.object(forKey: inputPreferenceKey) as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func persistedVideoID(in defaults: UserDefaults) -> String? {
+        guard let value = defaults.object(forKey: videoDevicePreferenceKey) as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
+    private static func persistedAutomaticReconnection(in defaults: UserDefaults) -> Bool {
+        guard let value = defaults.object(forKey: automaticReconnectionPreferenceKey) as? Bool else { return true }
+        return value
+    }
+
     private func receive(_ event: GameAudioEvent) {
         switch event {
         case .discovered(let request, let found, let output):
@@ -288,7 +338,10 @@ final class GameAudioCoordinator: ObservableObject {
                     // Explicit source choice outranks automatic matching. Retain
                     // it across audio-only USB loss and device re-enumeration.
                     model.select(preferred.id, from: inputs)
-                    remember(preferred)
+                    if model.selectedInputID == preferred.id {
+                        remember(preferred)
+                        restoringPersistedInput = false
+                    }
                 } else if preferredInputID == nil, preferredInputSignature == nil,
                           let videoID = model.videoID,
                           let match = AudioEndpointMatcher.match(videoID: videoID, inputs: inputs) {

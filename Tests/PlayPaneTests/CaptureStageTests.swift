@@ -11,6 +11,31 @@ private final class PassiveCaptureWorker: CaptureWorking {
     func stop() {}
 }
 
+private final class LaunchRestorationAudioBackend: GameAudioCapturing, @unchecked Sendable {
+    var onEvent: (@Sendable (GameAudioEvent) -> Void)?
+    let input: AudioInputInfo
+    private(set) var requests: [Int] = []
+    private(set) var starts: [String] = []
+
+    init(input: AudioInputInfo) { self.input = input }
+
+    func discover(request: Int) {
+        requests.append(request)
+        onEvent?(.discovered(request: request, inputs: [input], outputName: "Speakers"))
+    }
+
+    func start(inputID: String, generation: Int, muted: Bool, volume: Double) { starts.append(inputID) }
+    func stop() {}
+    func setMuted(_ value: Bool, generation: Int) {}
+    func setVolume(_ volume: Double, muted: Bool, generation: Int) {}
+}
+
+@MainActor
+private final class AuthorizedAudioPermissions: GameAudioPermissions {
+    var status: GameAudioPermission { .authorized }
+    func request(_ completion: @escaping @Sendable (Bool) -> Void) { completion(true) }
+}
+
 @MainActor
 private func check(_ value: @autoclosure () -> Bool, _ message: String) {
     guard value() else { print("FAIL: \(message)"); exit(1) }
@@ -57,6 +82,51 @@ struct CaptureStageTests {
         check(!presentation.quickControlsVisible, "gameplay quick controls hide after focus and manipulation end")
 
         _ = NSApplication.shared
+        let restorationSuite = "PlayPane.MountedLaunchRestoration.\(UUID().uuidString)"
+        let restorationDefaults = UserDefaults(suiteName: restorationSuite)!
+        defer { restorationDefaults.removePersistentDomain(forName: restorationSuite) }
+        let restoredVideoID = "saved-video"
+        let restoredAudioID = "saved-audio"
+        restorationDefaults.set(restoredVideoID, forKey: CaptureCoordinator.devicePreferenceKey)
+        restorationDefaults.set(restoredAudioID, forKey: GameAudioCoordinator.inputPreferenceKey)
+        let restorationCapture = CaptureCoordinator(
+            worker: PassiveCaptureWorker(),
+            authorizationStatus: { .authorized },
+            userDefaults: restorationDefaults
+        )
+        let restorationBackend = LaunchRestorationAudioBackend(input: AudioInputInfo(
+            id: restoredAudioID,
+            name: "Saved USB Audio",
+            modelID: "USB@14100000:0x1234:0x5678",
+            isUSB: true
+        ))
+        let restorationAudio = GameAudioCoordinator(
+            backend: restorationBackend,
+            permissions: AuthorizedAudioPermissions(),
+            userDefaults: restorationDefaults
+        )
+        let restorationHost = NSHostingView(rootView: CaptureStageView(
+            coordinator: restorationCapture,
+            audio: restorationAudio,
+            presentation: CaptureStagePresentation(),
+            settings: UnifiedSettingsController(userDefaults: restorationDefaults)
+        ))
+        let restorationWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        restorationWindow.contentView = restorationHost
+        restorationWindow.orderFrontRegardless()
+        restorationHost.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        print("mounted launch restoration: video=\(restorationAudio.model.videoID ?? "nil") selected=\(restorationAudio.model.selectedInputID ?? "nil") requests=\(restorationBackend.requests) starts=\(restorationBackend.starts)")
+        check(restorationAudio.model.videoID == restoredVideoID
+              && restorationAudio.model.selectedInputID == restoredAudioID
+              && restorationBackend.starts == [restoredAudioID],
+              "mounted launch preserves saved video association and starts the exact saved audio input")
+
         // Keep the mounted production coordinator deterministic: real AVFoundation
         // discovery can complete during the redraw loop and change generation for
         // a reason unrelated to control recomposition.

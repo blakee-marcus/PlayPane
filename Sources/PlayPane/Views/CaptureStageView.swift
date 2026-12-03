@@ -111,7 +111,7 @@ struct CaptureStageView: View {
             }
         }
         .task {
-            audio.requestConnection(following: nil)
+            audio.requestConnection(following: coordinator.selectedID.isEmpty ? nil : coordinator.selectedID)
             coordinator.bootstrap()
         }
         .onChange(of: coordinator.selectedID, initial: true) { _, id in

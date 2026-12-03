@@ -5,9 +5,10 @@ private final class ControlledCaptureWorker: CaptureWorking {
     let session = AVCaptureSession()
     var onEvent: (@Sendable (CaptureWorker.Event) -> Void)?
     var starts: [(String, String?, Int)] = []
+    var modeRequests: [String] = []
     var stops = 0
     func discover() {}
-    func requestModes(id: String) {}
+    func requestModes(id: String) { modeRequests.append(id) }
     func start(id: String, modeDescriptorID: String?, generation: Int) { starts.append((id, modeDescriptorID, generation)) }
     func stop() { stops += 1 }
 }
@@ -151,5 +152,69 @@ struct CaptureRecoveryTests {
                      && staleWorker.starts.last?.1 == nil
                      && stale.state == .connecting("usb"))
         print("PASS: stale explicit mode fails visibly until a new choice restores capture")
+
+        let suiteName = "PlayPane.CaptureRestorationTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("saved-card", forKey: CaptureCoordinator.devicePreferenceKey)
+        defaults.set(exact.descriptorID, forKey: CaptureCoordinator.modePreferenceKey)
+        defaults.set(false, forKey: CaptureCoordinator.automaticReconnectionPreferenceKey)
+        let restoredWorker = ControlledCaptureWorker()
+        let restored = CaptureCoordinator(
+            worker: restoredWorker,
+            authorizationStatus: { .authorized },
+            userDefaults: defaults
+        )
+        restored.receive(.devices([
+            CaptureDeviceInfo(id: "other-card", name: "Other Card"),
+            CaptureDeviceInfo(id: "saved-card", name: "Saved Card")
+        ]))
+        precondition(restoredWorker.starts.isEmpty
+                     && restoredWorker.modeRequests == ["saved-card"]
+                     && !restored.automaticReconnectionEnabled)
+        restored.receive(.modes("saved-card", [exact]))
+        precondition(restoredWorker.starts.count == 1
+                     && restoredWorker.starts.last?.0 == "saved-card"
+                     && restoredWorker.starts.last?.1 == exact.descriptorID)
+        print("PASS: launch restoration validates the saved mode before starting the exact authorized card")
+
+        defaults.removeObject(forKey: CaptureCoordinator.modePreferenceKey)
+        let automaticModeWorker = ControlledCaptureWorker()
+        let automaticMode = CaptureCoordinator(
+            worker: automaticModeWorker,
+            authorizationStatus: { .authorized },
+            userDefaults: defaults
+        )
+        automaticMode.receive(.devices([CaptureDeviceInfo(id: "saved-card", name: "Saved Card")]))
+        precondition(automaticModeWorker.starts.count == 1
+                     && automaticModeWorker.starts.last?.0 == "saved-card"
+                     && automaticModeWorker.starts.last?.1 == nil)
+        print("PASS: a saved Automatic mode reconnects the exact card without inventing a mode")
+        defaults.set(exact.descriptorID, forKey: CaptureCoordinator.modePreferenceKey)
+
+        let missingWorker = ControlledCaptureWorker()
+        let missing = CaptureCoordinator(
+            worker: missingWorker,
+            authorizationStatus: { .authorized },
+            userDefaults: defaults
+        )
+        missing.receive(.devices([CaptureDeviceInfo(id: "unrelated", name: "Unrelated Camera")]))
+        precondition(missingWorker.starts.isEmpty && missing.selectedID == "saved-card"
+                     && missing.state == .disconnected)
+        print("PASS: a missing saved card waits visibly and never falls back to an unrelated camera")
+
+        let staleModeWorker = ControlledCaptureWorker()
+        let staleMode = CaptureCoordinator(
+            worker: staleModeWorker,
+            authorizationStatus: { .authorized },
+            userDefaults: defaults
+        )
+        staleMode.receive(.devices([CaptureDeviceInfo(id: "saved-card", name: "Saved Card")]))
+        staleMode.receive(.modes("saved-card", []))
+        guard case .failed(let restoredModeFailure) = staleMode.state else {
+            preconditionFailure("a stale saved mode must block launch restoration")
+        }
+        precondition(staleModeWorker.starts.isEmpty && restoredModeFailure.contains("no longer advertised"))
+        print("PASS: a stale saved mode requires a new explicit choice before capture starts")
     }
 }

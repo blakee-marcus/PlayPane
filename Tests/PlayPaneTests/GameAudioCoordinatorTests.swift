@@ -416,6 +416,58 @@ struct GameAudioCoordinatorTests {
         let relaunched = GameAudioCoordinator(backend: ControlledAudioCapture(), permissions: persistedPermissions,
                                               userDefaults: defaults)
         check(relaunched.model.volume == 0.73, "fresh coordinator restores persisted game volume")
+        defaults.set(original.id, forKey: GameAudioCoordinator.inputPreferenceKey)
+        defaults.set(associatedVideoID, forKey: GameAudioCoordinator.videoDevicePreferenceKey)
+        defaults.set(false, forKey: GameAudioCoordinator.automaticReconnectionPreferenceKey)
+        let restoredBackend = ControlledAudioCapture()
+        let restoredAudio = GameAudioCoordinator(backend: restoredBackend, permissions: persistedPermissions,
+                                                 userDefaults: defaults)
+        restoredAudio.requestConnection(following: associatedVideoID)
+        restoredBackend.onEvent?(.discovered(
+            request: restoredBackend.requests.last!,
+            inputs: [identicalImpostor, original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(!restoredAudio.automaticReconnectionEnabled
+              && restoredBackend.starts.count == 1 && restoredBackend.starts.last?.id == original.id,
+              "fresh coordinator restores and starts only the exact saved audio input")
+
+        let stagedLaunchBackend = ControlledAudioCapture()
+        let stagedLaunchAudio = GameAudioCoordinator(backend: stagedLaunchBackend, permissions: persistedPermissions,
+                                                     userDefaults: defaults)
+        stagedLaunchAudio.requestConnection(following: nil)
+        stagedLaunchBackend.onEvent?(.discovered(
+            request: stagedLaunchBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(stagedLaunchBackend.starts.isEmpty && stagedLaunchAudio.model.selectedInputID == nil,
+              "initial audio discovery waits until the saved video association is available")
+        stagedLaunchAudio.requestConnection(following: associatedVideoID)
+        stagedLaunchBackend.onEvent?(.discovered(
+            request: stagedLaunchBackend.requests.last!,
+            inputs: [original],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(stagedLaunchBackend.starts.count == 1 && stagedLaunchBackend.starts.last?.id == original.id,
+              "saved audio survives nil-first launch ordering and starts after video restoration")
+
+        let missingSavedBackend = ControlledAudioCapture()
+        let missingSavedAudio = GameAudioCoordinator(backend: missingSavedBackend, permissions: persistedPermissions,
+                                                     userDefaults: defaults)
+        missingSavedAudio.requestConnection(following: associatedVideoID)
+        missingSavedBackend.onEvent?(.discovered(
+            request: missingSavedBackend.requests.last!,
+            inputs: [reenumerated],
+            outputName: "Speakers"
+        ))
+        try await settle()
+        check(missingSavedBackend.starts.isEmpty && missingSavedAudio.model.selectedInputID == nil
+              && missingSavedAudio.statusText.contains("Saved capture audio input is not connected"),
+              "a stale saved audio ID waits visibly instead of falling back after re-enumeration")
         defaults.set(4.0, forKey: GameAudioCoordinator.volumePreferenceKey)
         let clamped = GameAudioCoordinator(backend: ControlledAudioCapture(), permissions: persistedPermissions,
                                            userDefaults: defaults)
