@@ -2,11 +2,54 @@ import SwiftUI
 
 @MainActor
 final class CaptureStagePresentation: ObservableObject {
-    @Published var controlsRequested = false
+    @Published private(set) var quickControlsVisible = false
+    @Published private(set) var quickControlsFocusRequest = 0
     @Published var showConnectionHelp = false
+    private let inactivityDelay: Duration
+    private var hideTask: Task<Void, Never>?
+    private var isHovered = false
+    private var isFocused = false
+    private var isManipulating = false
+
+    init(inactivityDelay: Duration = .seconds(3)) {
+        self.inactivityDelay = inactivityDelay
+    }
 
     func controlsVisible(isPlaying: Bool, audioNeedsAttention: Bool) -> Bool {
-        controlsRequested || !isPlaying || audioNeedsAttention
+        !isPlaying || audioNeedsAttention
+    }
+
+    func revealQuickControls(focusFirstControl: Bool = false) {
+        quickControlsVisible = true
+        if focusFirstControl { quickControlsFocusRequest += 1 }
+        scheduleHide()
+    }
+
+    func setQuickControlsHovered(_ hovered: Bool) {
+        isHovered = hovered
+        if hovered { revealQuickControls() } else { scheduleHide() }
+    }
+
+    func setQuickControlsFocused(_ focused: Bool) {
+        isFocused = focused
+        if focused { revealQuickControls() } else { scheduleHide() }
+    }
+
+    func setQuickControlsManipulating(_ manipulating: Bool) {
+        isManipulating = manipulating
+        if manipulating { revealQuickControls() } else { scheduleHide() }
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        guard !isHovered, !isFocused, !isManipulating else { return }
+        let delay = inactivityDelay
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self,
+                  !self.isHovered, !self.isFocused, !self.isManipulating else { return }
+            self.quickControlsVisible = false
+        }
     }
 }
 
@@ -36,6 +79,21 @@ struct CaptureStageView: View {
                 .frame(maxWidth: 480)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .padding(24)
+            }
+            if coordinator.state.isPlaying && presentation.quickControlsVisible {
+                GameplayQuickControls(
+                    audio: audio,
+                    presentation: presentation,
+                    openSettings: { settings.open(capture: coordinator, audio: audio) }
+                )
+                .padding(.bottom, 20)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .transition(.opacity)
+            }
+        }
+        .onContinuousHover { phase in
+            if case .active = phase, coordinator.state.isPlaying {
+                presentation.revealQuickControls()
             }
         }
         .toolbar {
@@ -143,5 +201,72 @@ struct CaptureStageView: View {
     private func connect() {
         audio.requestConnection(following: coordinator.selectedID.isEmpty ? nil : coordinator.selectedID)
         coordinator.connect()
+    }
+}
+
+private struct GameplayQuickControls: View {
+    private enum Control: Hashable { case mute, volume, fullscreen, settings }
+
+    @ObservedObject var audio: GameAudioCoordinator
+    @ObservedObject var presentation: CaptureStagePresentation
+    let openSettings: () -> Void
+    @FocusState private var focusedControl: Control?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                audio.setMuted(!audio.model.isMuted)
+            } label: {
+                Image(systemName: audio.model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            }
+            .focused($focusedControl, equals: .mute)
+            .accessibilityLabel(audio.model.isMuted ? "Unmute game audio" : "Mute game audio")
+
+            Slider(
+                value: Binding(get: { audio.model.volume }, set: { audio.setVolume($0) }),
+                in: 0...1,
+                onEditingChanged: { presentation.setQuickControlsManipulating($0) }
+            )
+            .frame(width: 140)
+            .focused($focusedControl, equals: .volume)
+            .accessibilityLabel("Game volume")
+            .accessibilityValue(audio.volumePercentage)
+
+            Text(audio.volumePercentage)
+                .font(.caption.monospacedDigit())
+                .frame(width: 38, alignment: .trailing)
+                .accessibilityHidden(true)
+
+            Divider().frame(height: 20)
+
+            Button {
+                NSApplication.shared.keyWindow?.toggleFullScreen(nil)
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+            }
+            .focused($focusedControl, equals: .fullscreen)
+            .accessibilityLabel("Toggle full screen")
+
+            Button(action: openSettings) {
+                Image(systemName: "gearshape")
+            }
+            .focused($focusedControl, equals: .settings)
+            .accessibilityLabel("Settings")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.large)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(radius: 8, y: 3)
+        .onHover { presentation.setQuickControlsHovered($0) }
+        .onChange(of: focusedControl) { _, control in
+            presentation.setQuickControlsFocused(control != nil)
+        }
+        .task(id: presentation.quickControlsFocusRequest) {
+            if presentation.quickControlsFocusRequest > 0 { focusedControl = .mute }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Gameplay controls")
     }
 }

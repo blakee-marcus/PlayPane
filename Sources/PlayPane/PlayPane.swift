@@ -27,8 +27,21 @@ struct PlayPaneApp: App {
             // macOS supplies Enter/Exit Full Screen and Control-Command-F for
             // this standard resizable window. Do not add a duplicate command.
             CommandGroup(replacing: .toolbar) {
-                Toggle("Show Controls During Gameplay", isOn: $presentation.controlsRequested)
+                Button("Show Gameplay Controls") {
+                    presentation.revealQuickControls(focusFirstControl: true)
+                }
                     .keyboardShortcut("t", modifiers: [.command, .option])
+            }
+            CommandMenu("Audio") {
+                Button(audio.model.isMuted ? "Unmute Game Audio" : "Mute Game Audio") {
+                    audio.setMuted(!audio.model.isMuted)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                Divider()
+                Button("Increase Game Volume") { audio.setVolume(audio.model.volume + 0.05) }
+                    .keyboardShortcut(.upArrow, modifiers: [.command, .shift])
+                Button("Decrease Game Volume") { audio.setVolume(audio.model.volume - 0.05) }
+                    .keyboardShortcut(.downArrow, modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .help) {
                 Button("Connection Help") { presentation.showConnectionHelp = true }
