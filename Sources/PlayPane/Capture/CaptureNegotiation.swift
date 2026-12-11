@@ -27,17 +27,41 @@ struct CaptureNegotiatedReadback: Sendable {
     let unavailableEndpoints: [String]
 }
 
+/// Outcome of the post-start format recovery step.
+enum RecoveryOutcome: String, Sendable {
+    /// No explicit configuration was requested (native/default path).
+    case none = "none"
+    /// Device already matched the requested configuration; no reapplication needed.
+    case unnecessary = "unnecessary"
+    /// Reapplication succeeded — device now matches the requested configuration.
+    case successful = "successful"
+    /// Reapplication was attempted but the device still differs from the request.
+    case mismatch = "mismatch"
+    /// The configuration lock or format assignment failed.
+    case failed = "failed"
+}
+
 struct CaptureNegotiationDiagnostics: Sendable {
     let advertised: VideoMode?
     let requestedDuration: CMTime?
     var negotiated: CaptureNegotiatedReadback?
+    var finalNegotiated: CaptureNegotiatedReadback?
     var delivered: NativeVideoFormat?
     var deliveredSourceFPS: Double?
+    var deliveredRecentSourceFPS: Double?
     var deliveredSourceIntervals = 0
+    var deliveredRecentSourceIntervals = 0
+    var recoveryOutcome: RecoveryOutcome = .none
 
     init(advertised: VideoMode?, requestedDuration: CMTime?) {
         self.advertised = advertised
         self.requestedDuration = requestedDuration
+    }
+
+    /// The effective negotiated configuration: final readback if recovery was applied,
+    /// otherwise the initial post-start readback.
+    var effectiveNegotiated: CaptureNegotiatedReadback? {
+        finalNegotiated ?? negotiated
     }
 
     var summary: String {
@@ -53,23 +77,21 @@ struct CaptureNegotiationDiagnostics: Sendable {
             lines.append("Pre-start request: unavailable; device native default")
         }
         if let negotiated {
-            var endpointParts = negotiated.connections.map { connection in
-                let minimum = connection.minSupported ? connection.minDuration! : nil
-                let maximum = connection.maxSupported ? connection.maxDuration! : nil
-                let minDesc = minimum?.isNumeric == true ? durationDescription(minimum!) : "unsupported/unknown"
-                let maxDesc = maximum?.isNumeric == true ? durationDescription(maximum!) : "unsupported/unknown"
-                return "\(connection.endpoint): min \(minDesc), max \(maxDesc)"
-            }
-            endpointParts.append(contentsOf: negotiated.unavailableEndpoints)
-            let endpoints = endpointParts.isEmpty ? "no endpoint duration readback available" : endpointParts.joined(separator: "; ")
-            lines.append("Post-start readback: \(negotiated.format.descriptor); device duration \(durationDescription(negotiated.deviceMinDuration))…\(durationDescription(negotiated.deviceMaxDuration)) s; \(endpoints)")
+            lines.append("Post-start readback (pre-reapply): \(formatLine(negotiated))")
         } else {
-            lines.append("Post-start readback: pending")
+            lines.append("Post-start readback (pre-reapply): pending")
         }
+        if let finalNegotiated {
+            lines.append("Post-start readback (final): \(formatLine(finalNegotiated))")
+        } else {
+            lines.append("Post-start readback (final): pending")
+        }
+        lines.append("Recovery: \(recoveryOutcome.rawValue)")
         lines.append(deliveredSummary)
+        lines.append(recentCadenceSummary)
         let differences = discrepancies
         if differences.isEmpty {
-            if requestedDuration != nil && !deliveredCadenceIsStable {
+            if requestedDuration != nil && !deliveredCadenceHasSufficientSamples {
                 lines.append("Discrepancies: pending stable delivered source cadence evidence.")
             } else {
                 lines.append("Discrepancies: none observed in comparable available evidence.")
@@ -80,37 +102,60 @@ struct CaptureNegotiationDiagnostics: Sendable {
         return lines.joined(separator: "\n")
     }
 
+    private func formatLine(_ readback: CaptureNegotiatedReadback) -> String {
+        var endpointParts = readback.connections.map { connection in
+            let minimum = connection.minSupported ? connection.minDuration! : nil
+            let maximum = connection.maxSupported ? connection.maxDuration! : nil
+            let minDesc = minimum?.isNumeric == true ? durationDescription(minimum!) : "unsupported/unknown"
+            let maxDesc = maximum?.isNumeric == true ? durationDescription(maximum!) : "unsupported/unknown"
+            return "\(connection.endpoint): min \(minDesc), max \(maxDesc)"
+        }
+        endpointParts.append(contentsOf: readback.unavailableEndpoints)
+        let endpoints = endpointParts.isEmpty ? "no endpoint duration readback available" : endpointParts.joined(separator: "; ")
+        return "\(readback.format.descriptor); device duration \(durationDescription(readback.deviceMinDuration))…\(durationDescription(readback.deviceMaxDuration)) s; \(endpoints)"
+    }
+
     private var deliveredSummary: String {
         guard let delivered else { return "Delivered: pending" }
         guard let deliveredSourceFPS else {
             return "Delivered: \(delivered.descriptor); source PTS cadence pending; not display FPS"
         }
-        if !deliveredCadenceIsStable {
+        if !deliveredCadenceHasSufficientSamples {
             return "Delivered: \(delivered.descriptor); source PTS cadence \(String(format: "%.2f", deliveredSourceFPS)) fps; stabilizing after \(deliveredSourceIntervals) source intervals; not display FPS"
         }
         return "Delivered: \(delivered.descriptor); source PTS cadence \(String(format: "%.2f", deliveredSourceFPS)) fps from \(deliveredSourceIntervals) source intervals; not display FPS"
     }
 
-    private var deliveredCadenceIsStable: Bool {
+    private var recentCadenceSummary: String {
+        guard let recentFPS = deliveredRecentSourceFPS else {
+            return "Recent source PTS cadence: pending"
+        }
+        return "Recent source PTS cadence: \(String(format: "%.2f", recentFPS)) fps from \(deliveredRecentSourceIntervals) source intervals; not display FPS"
+    }
+
+    /// True when enough intervals have been collected for an initial estimate.
+    /// This is an adaptive EWMA estimate, not proof of cadence stability across a session.
+    private var deliveredCadenceHasSufficientSamples: Bool {
         deliveredSourceFPS != nil && deliveredSourceIntervals >= 30
     }
 
     private var discrepancies: [String] {
         var differences: [String] = []
-        if let negotiated, let advertised {
-            if negotiated.format != advertised.nativeFormat {
-                differences.append("negotiated native format differs from advertised selection")
+        let effective = effectiveNegotiated
+        if let effective, let advertised {
+            if effective.format != advertised.nativeFormat {
+                differences.append("effective negotiated native format differs from advertised selection")
             }
             if let requestedDuration {
-                if negotiated.deviceMinDuration.isNumeric, requestedDuration.isNumeric,
-                   CMTimeCompare(negotiated.deviceMinDuration, requestedDuration) != 0 {
-                    differences.append("negotiated device minimum duration differs from pre-start request")
+                if effective.deviceMinDuration.isNumeric, requestedDuration.isNumeric,
+                   CMTimeCompare(effective.deviceMinDuration, requestedDuration) != 0 {
+                    differences.append("effective negotiated device minimum duration differs from pre-start request")
                 }
-                if negotiated.deviceMaxDuration.isNumeric, requestedDuration.isNumeric,
-                   CMTimeCompare(negotiated.deviceMaxDuration, requestedDuration) != 0 {
-                    differences.append("negotiated device maximum duration differs from pre-start request")
+                if effective.deviceMaxDuration.isNumeric, requestedDuration.isNumeric,
+                   CMTimeCompare(effective.deviceMaxDuration, requestedDuration) != 0 {
+                    differences.append("effective negotiated device maximum duration differs from pre-start request")
                 }
-                for connection in negotiated.connections {
+                for connection in effective.connections {
                     if connection.minSupported, let minimum = connection.minDuration,
                        minimum.isNumeric, requestedDuration.isNumeric,
                        CMTimeCompare(minimum, requestedDuration) != 0 {
@@ -124,10 +169,10 @@ struct CaptureNegotiationDiagnostics: Sendable {
                 }
             }
         }
-        if let delivered, let negotiated, delivered != negotiated.format {
-            differences.append("delivered native format differs from negotiated format")
+        if let delivered, let effective, delivered != effective.format {
+            differences.append("delivered native format differs from effective negotiated format")
         }
-        if deliveredCadenceIsStable, let actual = deliveredSourceFPS {
+        if deliveredCadenceHasSufficientSamples, let actual = deliveredSourceFPS {
             if let requestedDuration,
                let expected = framesPerSecond(for: requestedDuration),
                cadenceDiffers(actual: actual, expected: expected) {
@@ -136,20 +181,20 @@ struct CaptureNegotiationDiagnostics: Sendable {
                         + "(\(String(format: "%.2f", actual)) vs \(String(format: "%.2f", expected)) fps; not display FPS)"
                 )
             }
-            let negotiatedDiffersFromRequest = requestedDuration.map {
-                guard let minimum = negotiated?.deviceMinDuration,
+            let effectiveDiffersFromRequest = requestedDuration.map {
+                guard let minimum = effective?.deviceMinDuration,
                       minimum.isNumeric, $0.isNumeric else { return true }
                 return CMTimeCompare(minimum, $0) != 0
             } ?? true
-            if let negotiated,
-               negotiated.deviceMinDuration.isNumeric,
-               negotiated.deviceMaxDuration.isNumeric,
-               CMTimeCompare(negotiated.deviceMinDuration, negotiated.deviceMaxDuration) == 0,
-               negotiatedDiffersFromRequest,
-               let expected = framesPerSecond(for: negotiated.deviceMinDuration),
+            if let effective,
+               effective.deviceMinDuration.isNumeric,
+               effective.deviceMaxDuration.isNumeric,
+               CMTimeCompare(effective.deviceMinDuration, effective.deviceMaxDuration) == 0,
+               effectiveDiffersFromRequest,
+               let expected = framesPerSecond(for: effective.deviceMinDuration),
                cadenceDiffers(actual: actual, expected: expected) {
                 differences.append(
-                    "delivered source PTS cadence differs from post-start negotiated cadence "
+                    "delivered source PTS cadence differs from effective negotiated cadence "
                         + "(\(String(format: "%.2f", actual)) vs \(String(format: "%.2f", expected)) fps; not display FPS)"
                 )
             }

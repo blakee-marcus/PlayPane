@@ -364,14 +364,13 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
     private var lastPublished = 0.0
     private var timing = FrameTiming()
     private var modeDescription = ""
-    private var negotiation: CaptureNegotiationDiagnostics?
+    var negotiation: CaptureNegotiationDiagnostics?
 
     override init() {
         super.init()
         for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.discover() })
         }
-
     }
 
     deinit {
@@ -423,28 +422,47 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                 self.onEvent?(.failure(generation, "The selected USB capture device is no longer available."))
                 return
             }
+            var output: AVCaptureVideoDataOutput? = nil
+            var requestedConfig: CaptureConfiguration? = nil
             do {
                 let input = try AVCaptureDeviceInput(device: device)
-                let output = Self.makeDiagnosticOutput()
-                output.setSampleBufferDelegate(self, queue: self.queue)
+                output = Self.makeDiagnosticOutput()
+                output?.setSampleBufferDelegate(self, queue: self.queue)
                 self.session.beginConfiguration()
                 do {
                     defer { self.session.commitConfiguration() }
-                    guard self.session.canAddInput(input), self.session.canAddOutput(output) else {
+                    guard let unwrappedOutput = output,
+                          self.session.canAddInput(input), self.session.canAddOutput(unwrappedOutput) else {
                         throw NSError(domain: "PlayPane.Capture", code: 1, userInfo: [NSLocalizedDescriptionKey: "This device cannot provide a supported capture pipeline."])
                     }
                     self.session.addInput(input)
-                    self.session.addOutput(output)
-                    try self.configureMode(device, descriptorID: modeDescriptorID)
+                    self.session.addOutput(unwrappedOutput)
+                    requestedConfig = try self.configureMode(device, descriptorID: modeDescriptorID)
+                    self.output = unwrappedOutput
+                    self.lastFrame = ProcessInfo.processInfo.systemUptime
+                    self.lastPublished = 0
+                    for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
+                        self.sessionObservers.append(NotificationCenter.default.addObserver(forName: name, object: self.session, queue: nil) { [weak self] _ in
+                            guard let self else { return }
+                            self.queue.async {
+                                guard self.generation == generation, self.output === self.output else { return }
+                                self.onEvent?(.failure(generation, "Capture was interrupted. Reconnect the device and try again."))
+                            }
+                        })
+                    }
                 }
-                self.output = output
+                guard let unwrappedOutput = output else {
+                    throw NSError(domain: "PlayPane.Capture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Capture output was not created."])
+                }
+                self.output = unwrappedOutput
                 self.lastFrame = ProcessInfo.processInfo.systemUptime
                 self.lastPublished = 0
+                let captureOutput = unwrappedOutput
                 for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
                     self.sessionObservers.append(NotificationCenter.default.addObserver(forName: name, object: self.session, queue: nil) { [weak self] _ in
                         guard let self else { return }
                         self.queue.async {
-                            guard self.generation == generation, self.output === output else { return }
+                            guard self.generation == generation, self.output === captureOutput else { return }
                             self.onEvent?(.failure(generation, "Capture was interrupted. Reconnect the device and try again."))
                         }
                     })
@@ -455,13 +473,38 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
                         self.session.startRunning()
                         return self.session.isRunning
                     },
-                    readback: { self.makePostStartReadback(device: device, output: output) }
+                    readback: { self.makePostStartReadback(device: device, output: captureOutput) }
                 )
                 guard didStart else {
                     self.onEvent?(.failure(generation, "The capture session did not start."))
                     self.stopOnQueue()
                     return
                 }
+                // Conditional format recovery: reapply only if the device diverged at startRunning.
+                if let requestedConfig {
+                    let needsRecovery = !Self.deviceMatchesRequested(device, requestedConfig)
+                    if needsRecovery {
+                        do {
+                            try device.lockForConfiguration()
+                            defer { device.unlockForConfiguration() }
+                            device.activeFormat = requestedConfig.format
+                            device.activeVideoMinFrameDuration = requestedConfig.duration
+                            device.activeVideoMaxFrameDuration = requestedConfig.duration
+                            self.negotiation?.recoveryOutcome = .successful
+                        } catch {
+                            // Non-fatal: format re-apply failure does not prevent capture from running.
+                            // The error is visible through the final readback discrepancy.
+                            self.negotiation?.recoveryOutcome = .failed
+                        }
+                    } else {
+                        self.negotiation?.recoveryOutcome = .unnecessary
+                    }
+                } else {
+                    // Native/default path: no explicit configuration requested, no recovery needed.
+                    self.negotiation?.recoveryOutcome = .none
+                }
+                // Capture final negotiated device configuration after any recovery.
+                self.negotiation?.finalNegotiated = self.makePostStartReadback(device: device, output: self.output!)
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
                 timer.schedule(deadline: .now() + 1, repeating: 1)
                 timer.setEventHandler { [weak self] in
@@ -551,6 +594,8 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         negotiation?.delivered = format
         negotiation?.deliveredSourceFPS = sourceFPS
         negotiation?.deliveredSourceIntervals = sourceIntervals
+        negotiation?.deliveredRecentSourceFPS = timing.recentSourceFPS
+        negotiation?.deliveredRecentSourceIntervals = timing.recentSourceIntervalCount
         publishNegotiationDiagnostics(generation: generation)
     }
 
@@ -560,7 +605,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         onEvent?(.diagnostics(generation, modeDescription + "\n" + timing.summary))
     }
 
-    private func makePostStartReadback(
+private func makePostStartReadback(
         device: AVCaptureDevice,
         output: AVCaptureVideoDataOutput
     ) -> CaptureNegotiatedReadback {
@@ -661,7 +706,7 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         }
     }
 
-    private func configureMode(_ device: AVCaptureDevice, descriptorID: String?) throws {
+    private func configureMode(_ device: AVCaptureDevice, descriptorID: String?) throws -> CaptureConfiguration? {
         let options = device.formats.flatMap { format in
             format.videoSupportedFrameRateRanges.map { (format, $0) }
         }
@@ -674,8 +719,9 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
             index = VideoMode.preferredIndex(in: modes)
         }
         guard let index else {
+            // Native/default path: no explicit configuration requested.
             beginNegotiation(advertised: nil, requestedDuration: nil, generation: generation)
-            return
+            return nil
         }
         let (format, _) = options[index]
         let mode = modes[index]
@@ -688,5 +734,34 @@ final class CaptureWorker: NSObject, CaptureWorking, AVCaptureVideoDataOutputSam
         device.activeVideoMaxFrameDuration = duration
         Self.applyFrameDuration(duration, to: session.connections)
         beginNegotiation(advertised: mode, requestedDuration: duration, generation: generation)
+        return CaptureConfiguration(format: format, duration: duration)
+    }
+}
+
+/// Startup-local requested capture configuration.
+/// Returned by configureMode() and used only for the current startup operation.
+/// Not retained as worker state — prevents stale format reuse across devices or generations.
+struct CaptureConfiguration: Sendable {
+    let format: AVCaptureDevice.Format
+    let duration: CMTime
+}
+
+extension CaptureWorker {
+    /// Compares the device's current active configuration against the requested configuration.
+    /// Returns true when they already match — recovery can be skipped.
+    static func deviceMatchesRequested(_ device: AVCaptureDevice, _ requested: CaptureConfiguration) -> Bool {
+        let desc = device.activeFormat.formatDescription
+        let requestedDesc = requested.format.formatDescription
+        let subtype = CMFormatDescriptionGetMediaSubType(desc)
+        guard subtype == CMFormatDescriptionGetMediaSubType(requestedDesc) else { return false }
+        guard CMTimeCompare(device.activeVideoMinFrameDuration, requested.duration) == 0 else { return false }
+        guard CMTimeCompare(device.activeVideoMaxFrameDuration, requested.duration) == 0 else { return false }
+        return true
+    }
+
+    /// Records the recovery outcome after the conditional recovery step.
+    /// Call this once after startRunning() and any reapplication attempt.
+    func recordRecoveryOutcome(_ outcome: RecoveryOutcome) {
+        negotiation?.recoveryOutcome = outcome
     }
 }

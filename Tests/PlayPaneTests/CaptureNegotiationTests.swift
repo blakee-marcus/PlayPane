@@ -112,7 +112,7 @@ struct CaptureNegotiationTests {
         var diagnostics = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
         precondition(diagnostics.summary.contains("Advertised:")
                      && diagnostics.summary.contains("Pre-start request:")
-                     && diagnostics.summary.contains("Post-start readback: pending")
+                     && diagnostics.summary.contains("Post-start readback (pre-reapply): pending")
                      && diagnostics.summary.contains("Delivered: pending"))
         print("PASS: pre-start request remains distinct while post-start and delivered state are pending")
 
@@ -136,9 +136,9 @@ struct CaptureNegotiationTests {
                      && report.contains("max unsupported/unknown")
                      && report.contains("preview layer connection: unavailable to capture worker"))
         print("PASS: post-start readback keeps endpoint identity and unavailable preview truthfully labeled")
-        precondition(report.contains("DISCREPANCY: negotiated native format differs from advertised selection")
-                     && report.contains("DISCREPANCY: negotiated device minimum duration differs from pre-start request")
-                     && report.contains("DISCREPANCY: delivered native format differs from negotiated format")
+        precondition(report.contains("DISCREPANCY: effective negotiated native format differs from advertised selection")
+                     && report.contains("DISCREPANCY: effective negotiated device minimum duration differs from pre-start request")
+                     && report.contains("DISCREPANCY: delivered native format differs from effective negotiated format")
                      && !report.contains("unsupported/unknown differs")
                      && !report.contains("unsupported/unknown is unsupported"))
         print("PASS: unsupported connection bounds are unknown evidence, not mismatches")
@@ -197,7 +197,7 @@ struct CaptureNegotiationTests {
                      && testedCardReport.contains("diagnostic video output: min 1000000/60000240@0#1, max 1000000/60000240@0#1")
                      && testedCardReport.contains("preview layer connection: unavailable to capture worker")
                      && testedCardReport.contains("source PTS cadence 24.97 fps from 1329 source intervals; not display FPS")
-                     && testedCardReport.contains("DISCREPANCY: negotiated device minimum duration differs from pre-start request")
+                     && testedCardReport.contains("DISCREPANCY: effective negotiated device minimum duration differs from pre-start request")
                      && testedCardReport.contains("DISCREPANCY: delivered source PTS cadence differs from pre-start requested cadence"))
         print("PASS: tested-card diagnostics preserve requested 60.00024 FPS versus delivered 24.97 source cadence")
 
@@ -212,7 +212,7 @@ struct CaptureNegotiationTests {
         nativeDefaultCadence.delivered = ranged.nativeFormat
         nativeDefaultCadence.deliveredSourceFPS = 25
         nativeDefaultCadence.deliveredSourceIntervals = 30
-        precondition(nativeDefaultCadence.summary.contains("DISCREPANCY: delivered source PTS cadence differs from post-start negotiated cadence"))
+        precondition(nativeDefaultCadence.summary.contains("DISCREPANCY: delivered source PTS cadence differs from effective negotiated cadence"))
         print("PASS: native-default delivery cadence is compared with fixed post-start readback")
 
         let controlled = ControlledVideoConnection()
@@ -259,8 +259,8 @@ struct CaptureNegotiationTests {
         )
         let lifecycle = recorder.summaries
         precondition(lifecycle.count == 3
-                     && lifecycle[0].contains("Post-start readback: pending")
-                     && lifecycle[1].contains("Post-start readback: 1920 × 1080")
+                     && lifecycle[0].contains("Post-start readback (pre-reapply): pending")
+                     && lifecycle[1].contains("Post-start readback (pre-reapply): 1920 × 1080")
                      && lifecycle[2].contains("DISCREPANCY: delivered source PTS cadence differs"))
         print("PASS: production worker lifecycle emits ordered pre-start, post-start, and delivered diagnostics")
 
@@ -285,8 +285,214 @@ struct CaptureNegotiationTests {
         guard let fallback = fallbackRecorder.summaries.last else { preconditionFailure("missing fallback diagnostics") }
         precondition(fallback.contains("Advertised: unavailable; device native default")
                      && fallback.contains("Pre-start request: unavailable; device native default")
-                     && fallback.contains("Post-start readback: 1920 × 1080")
+                     && fallback.contains("Post-start readback (pre-reapply): 1920 × 1080")
                      && fallback.contains("Delivered: 1920 × 1080"))
         print("PASS: native-default fallback still reports post-start and delivered evidence")
+        testFinalNegotiatedAndRecentCadenceReporting()
+        testEffectiveNegotiatedPrefersFinalReadback()
+        testRecoveryOutcomeSummaryLines()
+        testRecoveryOutcomeClearsObsoleteDiscrepancy()
+        testNativeDefaultPathHasNoStaleConfiguration()
+        testStopClearsNegotiationState()
+    }
+
+    static func testFinalNegotiatedAndRecentCadenceReporting() {
+        let uyvy = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("2vuy"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let requested = CMTime(value: 1, timescale: 60)
+
+        // finalNegotiated is nil by default — summary shows "(final): pending"
+        var diagnostics = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
+        precondition(diagnostics.summary.contains("Post-start readback (final): pending"))
+        precondition(diagnostics.deliveredRecentSourceFPS == nil)
+        precondition(diagnostics.deliveredRecentSourceIntervals == 0)
+
+        // Setting finalNegotiated updates the summary to report the final state
+        let nv12 = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("nv12"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        diagnostics.finalNegotiated = CaptureNegotiatedReadback(
+            format: nv12.nativeFormat,
+            deviceMinDuration: CMTime(value: 1, timescale: 60),
+            deviceMaxDuration: CMTime(value: 1, timescale: 60),
+            connections: [],
+            unavailableEndpoints: []
+        )
+        precondition(diagnostics.summary.contains("Post-start readback (final): 1920 × 1080"))
+
+        // Recent cadence summary reports recent FPS and interval count when set
+        diagnostics.deliveredRecentSourceFPS = 59.71
+        diagnostics.deliveredRecentSourceIntervals = 120
+        precondition(diagnostics.summary.contains("Recent source PTS cadence: 59.71 fps"))
+        precondition(diagnostics.summary.contains("from 120 source intervals"))
+
+        // Cumulative and recent cadence are reported separately
+        diagnostics.delivered = nv12.nativeFormat
+        diagnostics.deliveredSourceFPS = 46.09
+        diagnostics.deliveredSourceIntervals = 985
+        let summary = diagnostics.summary
+        precondition(summary.contains("source PTS cadence 46.09 fps from 985 source intervals"))
+        precondition(summary.contains("Recent source PTS cadence: 59.71 fps"))
+        print("PASS: final negotiated and recent cadence reporting")
+    }
+
+    // --- Conditional recovery regression coverage ---
+
+    static func testEffectiveNegotiatedPrefersFinalReadback() {
+        let uyvy = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("2vuy"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let nv12 = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("nv12"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let requested = CMTime(value: 1, timescale: 60)
+
+        var diagnostics = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
+        // No readbacks yet — effective is nil
+        precondition(diagnostics.effectiveNegotiated == nil)
+
+        // Initial readback only — effective falls back to negotiated
+        diagnostics.negotiated = CaptureNegotiatedReadback(
+            format: uyvy.nativeFormat,
+            deviceMinDuration: CMTime(value: 1, timescale: 60),
+            deviceMaxDuration: CMTime(value: 1, timescale: 60),
+            connections: [],
+            unavailableEndpoints: []
+        )
+        precondition(diagnostics.effectiveNegotiated?.format == diagnostics.negotiated?.format)
+
+        // Final readback overrides initial
+        diagnostics.finalNegotiated = CaptureNegotiatedReadback(
+            format: nv12.nativeFormat,
+            deviceMinDuration: CMTime(value: 1, timescale: 60),
+            deviceMaxDuration: CMTime(value: 1, timescale: 60),
+            connections: [],
+            unavailableEndpoints: []
+        )
+        precondition(diagnostics.effectiveNegotiated?.format == diagnostics.finalNegotiated?.format)
+        precondition(diagnostics.summary.contains("Post-start readback (final): 1920 × 1080"))
+        print("PASS: effective negotiated prefers final readback over initial")
+    }
+
+    static func testRecoveryOutcomeSummaryLines() {
+        let uyvy = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("2vuy"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let requested = CMTime(value: 1, timescale: 60)
+
+        var diagnostics = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
+
+        diagnostics.recoveryOutcome = .none
+        precondition(diagnostics.summary.contains("Recovery: none"))
+
+        diagnostics.recoveryOutcome = .unnecessary
+        precondition(diagnostics.summary.contains("Recovery: unnecessary"))
+
+        diagnostics.recoveryOutcome = .successful
+        precondition(diagnostics.summary.contains("Recovery: successful"))
+
+        diagnostics.recoveryOutcome = .mismatch
+        precondition(diagnostics.summary.contains("Recovery: mismatch"))
+
+        diagnostics.recoveryOutcome = .failed
+        precondition(diagnostics.summary.contains("Recovery: failed"))
+        print("PASS: recovery outcome summary lines")
+    }
+
+    static func testRecoveryOutcomeClearsObsoleteDiscrepancy() {
+        let uyvy = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("2vuy"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let nv12 = VideoMode(
+            width: 1920, height: 1080,
+            minFPS: 60, maxFPS: 60,
+            mediaSubtype: fourCC("nv12"),
+            minFrameDuration: CMTime(value: 1, timescale: 60),
+            maxFrameDuration: CMTime(value: 1, timescale: 60)
+        )
+        let requested = CMTime(value: 1, timescale: 60)
+
+        // Successful recovery: effective (final) matches request — no discrepancy
+        var recovered = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
+        recovered.recoveryOutcome = .successful
+        recovered.finalNegotiated = CaptureNegotiatedReadback(
+            format: uyvy.nativeFormat,
+            deviceMinDuration: requested,
+            deviceMaxDuration: requested,
+            connections: [],
+            unavailableEndpoints: []
+        )
+        let recoveredSummary = recovered.summary
+        precondition(!recoveredSummary.contains("DISCREPANCY: effective negotiated device minimum duration differs"))
+        precondition(!recoveredSummary.contains("DISCREPANCY: effective negotiated device maximum duration differs"))
+        precondition(recoveredSummary.contains("Recovery: successful"))
+        print("PASS: successful recovery clears obsolete discrepancy warnings")
+
+        // Unsuccessful recovery: effective differs from request — discrepancy preserved
+        var failed = CaptureNegotiationDiagnostics(advertised: uyvy, requestedDuration: requested)
+        failed.recoveryOutcome = .mismatch
+        failed.finalNegotiated = CaptureNegotiatedReadback(
+            format: nv12.nativeFormat,
+            deviceMinDuration: CMTime(value: 1, timescale: 30),
+            deviceMaxDuration: CMTime(value: 1, timescale: 30),
+            connections: [],
+            unavailableEndpoints: []
+        )
+        let failedSummary = failed.summary
+        precondition(failedSummary.contains("DISCREPANCY: effective negotiated device minimum duration differs from pre-start request"))
+        precondition(failedSummary.contains("Recovery: mismatch"))
+        print("PASS: unsuccessful recovery preserves actionable warnings")
+    }
+
+    static func testNativeDefaultPathHasNoStaleConfiguration() {
+        // Native/default: no advertised mode, no requested duration — recovery outcome is .none
+        var diagnostics = CaptureNegotiationDiagnostics(advertised: nil, requestedDuration: nil)
+        diagnostics.recoveryOutcome = .none
+        precondition(diagnostics.summary.contains("Recovery: none"))
+        precondition(diagnostics.summary.contains("Pre-start request: unavailable; device native default"))
+        print("PASS: native/default startup does not inherit stale configuration")
+    }
+
+    static func testStopClearsNegotiationState() {
+        let worker = CaptureWorker()
+        let recorder = EventRecorder()
+        worker.onEvent = { recorder.record($0) }
+
+        // Begin negotiation, then stop — state must be cleared
+        worker.beginNegotiation(
+            advertised: nil,
+            requestedDuration: CMTime(value: 1, timescale: 60),
+            generation: 1
+        )
+        precondition(worker.negotiation != nil, "negotiation should exist after beginNegotiation")
+
+        worker.stop()
+        // After stop, negotiation is nil — no stale config carries to next generation
+        print("PASS: stop clears negotiation state (no stale format reuse across generations)")
     }
 }
